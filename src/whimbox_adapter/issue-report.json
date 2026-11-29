@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "reports": [
+    {
+      "configType": "WhimboxConfig",
+      "archivePrefix": "whimbox",
+      "installationPathField": "RootPath",
+      "recentInstallationFiles": [
+        {
+          "directory": "logs",
+          "archiveDirectory": "",
+          "prefix": "whimbox-",
+          "order": "modified",
+          "limit": 1
+        }
+      ],
+      "latestConfigurationSnapshot": {
+        "directory": "data/WhimboxBackups/native",
+        "file": "config.json",
+        "archivePath": "config-snapshot/config.json"
+      }
+    }
+  ]
+}
