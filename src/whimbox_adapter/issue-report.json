@@ -18,7 +18,8 @@
         "directory": "data/WhimboxBackups/native",
         "file": "config.json",
         "archivePath": "config-snapshot/config.json"
-      }
+      },
+      "displayName": "Whimbox"
     }
   ]
 }
