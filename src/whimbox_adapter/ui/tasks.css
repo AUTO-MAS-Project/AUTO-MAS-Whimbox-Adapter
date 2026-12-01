@@ -1,29 +1,34 @@
-#controls[hidden] {
-  display: none;
+.whimbox-tasks-panel .whimbox-status-alert,
+.whimbox-tasks-panel .whimbox-field-alert {
+  margin-bottom: 16px;
 }
 
-.version {
-  color: var(--mas-text-secondary, GrayText);
+.whimbox-tasks-panel .whimbox-field-alert {
+  margin-top: 12px;
+  margin-bottom: 0;
+}
+
+.whimbox-tasks-panel .whimbox-version-tag {
+  margin-inline-start: 8px;
+  font-weight: 400;
+}
+
+.whimbox-tasks-panel .whimbox-full-width {
+  width: 100%;
+}
+
+.whimbox-tasks-panel .whimbox-hint,
+.whimbox-tasks-panel .whimbox-empty-hint {
+  margin-top: 10px;
+  color: var(--ant-color-text-secondary);
   font-size: 12px;
-  font-weight: normal;
+  line-height: 1.6;
 }
 
-#steps .switch-tile + .switch-tile {
-  border-block-start: 1px solid var(--mas-border, GrayText);
+.whimbox-tasks-panel .whimbox-option-row {
+  margin-bottom: 8px;
 }
 
-.option-row {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 144px), 1fr));
-  gap: 8px;
-  margin-block-end: 12px;
-}
-
-.option-row > * {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.option-row input[type='search'] {
-  margin-block-end: 4px;
+.whimbox-tasks-panel .whimbox-option-item {
+  margin-bottom: 12px;
 }
