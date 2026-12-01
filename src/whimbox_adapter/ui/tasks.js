@@ -1,205 +1,317 @@
-async function mountTasks() {
-  const panel = globalThis.connectPanel()
-  const controls = document.getElementById('controls')
-  const status = document.getElementById('status')
-  const steps = document.getElementById('steps')
-  const options = document.getElementById('options')
-  const labels = [...document.querySelectorAll('[data-i18n]')]
-  const keys = ['stepsEmpty', 'optionsEmpty', 'select', 'multiSelect', 'text', 'search', 'catalogFailed', 'saveFailed']
-  const prefix = 'panel.tasks.'
-  const translationKeys = [...labels.map(label => label.dataset.i18n), ...keys.map(key => prefix + key)]
-  let messages
-  let catalog
-  let overrides
-  let translationRequest
-  let failure
+var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
+  const { vue, antd, ui } = globalThis.__AUTO_MAS_HOST__
+  const { defineComponent, h, ref, reactive, computed, watch } = vue
 
-  function showStatus() {
-    const detail = failure ?? catalog?.error
-    const key = failure !== undefined ? 'saveFailed' : 'catalogFailed'
-    status.textContent = failure !== undefined || !catalog || catalog.error !== undefined
-      ? [messages?.[prefix + key], detail].filter(Boolean).join(' · ')
-      : ''
-    status.toggleAttribute('data-error', Boolean(status.textContent))
-  }
-
-  async function saveOverride(field, key, value) {
-    const next = { ...overrides[field], [key]: value }
-    if (value === null) delete next[key]
-    overrides[field] = next
+  function parseJson(raw, fallback) {
+    if (typeof raw !== 'string') return fallback
     try {
-      const result = await panel.saveConfig([{ group: 'Task', field, value: JSON.stringify(next) }], 'draft')
-      failure = result.ok ? undefined : result.message
-    } catch (error) {
-      failure = error.message
+      const parsed = JSON.parse(raw)
+      return parsed ?? fallback
+    } catch {
+      return fallback
     }
-    showStatus()
   }
 
-  function switchInput(label, checked, onChange) {
-    label.classList.add('switch-tile')
-    const input = document.createElement('input')
-    input.type = 'checkbox'
-    input.setAttribute('role', 'switch')
-    input.checked = checked
-    label.prepend(input)
-    input.addEventListener('change', () => onChange(input.checked))
-  }
-
-  function optionControl(option) {
-    const label = document.createElement('label')
-    label.textContent = option.display
-    const effective = () => (
-      Object.hasOwn(overrides.Options, option.key) ? overrides.Options[option.key] : null
-    ) ?? option.default
-    const save = value => saveOverride('Options', option.key, value)
-    const type = option.field_type
-    if (type === 'bool') {
-      switchInput(label, effective() === true, save)
-      return label
-    }
-
-    if (type === 'select' || type === 'multi_select') {
-      const select = document.createElement('select')
-      select.multiple = type === 'multi_select'
-      const selected = select.multiple ? effective() ?? [] : [effective()]
-      const currentValues = select.multiple ? selected : [effective(), option.default]
-      const values = [...new Set([...option.options, ...currentValues.filter(value => value != null)])]
-      if (select.multiple) {
-        select.setAttribute('aria-description', messages[prefix + 'multiSelect'])
-      } else {
-        select.append(new Option(messages[prefix + 'select'], ''))
-      }
-      for (const value of values) select.append(new Option(value, value))
-      if (select.multiple) {
-        for (const item of select.options) item.selected = selected.includes(item.value)
-      } else {
-        select.selectedIndex = values.indexOf(effective()) + 1
-      }
-      let filter
-      if (!select.multiple && option.options.length > 8) {
-        filter = document.createElement('input')
-        filter.type = 'search'
-        filter.placeholder = messages[prefix + 'search']
-        filter.setAttribute('aria-label', `${option.display} · ${filter.placeholder}`)
-        const applyFilter = () => {
-          const query = filter.value.trim().toLowerCase()
-          for (const item of [...select.options].slice(1)) {
-            item.hidden = !item.selected && !item.textContent.toLowerCase().includes(query)
-          }
-        }
-        filter.addEventListener('input', applyFilter)
-        select.addEventListener('change', () => queueMicrotask(applyFilter))
-      }
-      select.addEventListener('change', () => {
-        if (select.multiple) {
-          const next = new Set([...select.selectedOptions].map(item => item.value))
-          const previous = (effective() ?? []).filter(value => next.delete(value))
-          void save([...previous, ...next])
-        } else if (select.selectedIndex === 0) {
-          void save(null)
-          select.selectedIndex = values.indexOf(effective()) + 1
-        } else {
-          void save(select.value)
-        }
-      })
-      label.append(select)
-      if (filter) {
-        const row = document.createElement('div')
-        row.append(filter, label)
-        return row
-      }
-      return label
-    }
-
-    const input = document.createElement('input')
-    input.type = type === 'int' ? 'number' : 'text'
-    const initialValue = effective()
-    const hadOverride = Object.hasOwn(overrides.Options, option.key)
-    input.value = initialValue ?? ''
-    if (type === 'text') input.placeholder = messages[prefix + 'text']
-    input.addEventListener('input', () => {
-      if (!input.validity.valid) return
-      const value = input.value === '' ? null : type === 'int' ? input.valueAsNumber : input.value
-      void save(value === initialValue && !hadOverride ? null : value)
-    })
-    input.addEventListener('change', () => {
-      if (input.reportValidity() && input.value === '') input.value = effective() ?? ''
-    })
-    label.append(input)
-    return label
-  }
-
-  function render() {
-    showStatus()
-    controls.hidden = !messages || !catalog || catalog.error !== undefined
-    if (controls.hidden) return
-
-    document.getElementById('version').textContent = catalog.upstream_version
-      ? `v${catalog.upstream_version}`
-      : ''
-    steps.replaceChildren()
-    for (const { key, display } of catalog.steps) {
-      const label = document.createElement('label')
-      label.textContent = display
-      const checked = Object.hasOwn(overrides.Tasks, key) ? overrides.Tasks[key] ?? true : true
-      switchInput(label, checked, value => saveOverride('Tasks', key, value))
-      steps.append(label)
-    }
-    if (!catalog.steps.length) steps.textContent = messages[prefix + 'stepsEmpty']
-
+  function groupOptions(options) {
     // 上游目录没有分组，此处只按键前缀排列控件。
-    const rows = new Map()
-    options.replaceChildren()
-    for (const option of catalog.options) {
-      const [group, verbTarget = group] = option.key.split('_')
+    const map = new Map()
+    for (const option of options) {
+      const parts = option.key.split('_')
+      const group = parts[0]
+      const verbTarget = parts[1] ?? group
       const key = group === 'get' ? verbTarget : group
-      if (!rows.has(key)) {
-        const row = document.createElement('div')
-        row.className = 'option-row'
-        rows.set(key, row)
-        options.append(row)
+      if (!map.has(key)) map.set(key, [])
+      map.get(key).push(option)
+    }
+    return Array.from(map.entries())
+  }
+
+  return defineComponent({
+    name: 'WhimboxTasksPanel',
+    props: {
+      panel: { type: Object, required: true },
+    },
+    setup(props) {
+      const panel = props.panel
+      const catalog = ref(null)
+      const overrides = reactive({ Tasks: {}, Options: {} })
+      const failure = ref(undefined)
+
+      const disabled = computed(() => panel.locked.value || panel.busy.value)
+      const taskValues = computed(() => panel.values.value.Task || {})
+      const fieldErrors = computed(() => panel.fieldErrors.value || {})
+
+      function syncConfig() {
+        const task = taskValues.value
+        catalog.value = parseJson(task.Catalog, null)
+        overrides.Tasks = parseJson(task.Tasks, {})
+        overrides.Options = parseJson(task.Options, {})
+        failure.value = undefined
       }
-      rows.get(key).append(optionControl(option))
-    }
-    if (!catalog.options.length) options.textContent = messages[prefix + 'optionsEmpty']
-  }
 
-  function applyConfig({ config: { Task } }) {
-    catalog = JSON.parse(Task.Catalog ?? 'null')
-    overrides = { Tasks: JSON.parse(Task.Tasks), Options: JSON.parse(Task.Options) }
-    failure = undefined
-    render()
-  }
+      watch([taskValues, () => panel.configRevision.value], syncConfig, {
+        immediate: true,
+        deep: true,
+      })
 
-  async function applyState({ locked, busy, fieldErrors = {}, locale, i18nRevision }) {
-    controls.disabled = locked || busy
-    for (const field of ['Tasks', 'Options']) {
-      document.getElementById(`${field}-error`).textContent = fieldErrors[`Task.${field}`] ?? ''
-    }
-    if (translationRequest?.locale === locale && translationRequest.i18nRevision === i18nRevision) return
-    const request = { locale, i18nRevision }
-    translationRequest = request
-    const result = await panel.translate(translationKeys)
-    if (translationRequest !== request) return
-    messages = result.messages
-    document.documentElement.lang = result.locale
-    for (const label of labels) label.textContent = messages[label.dataset.i18n]
-    render()
-  }
+      async function saveOverride(field, key, value) {
+        if (disabled.value) return
+        const next = { ...overrides[field], [key]: value }
+        if (value === null) delete next[key]
+        overrides[field] = next
+        try {
+          const result = await panel.saveConfig(
+            [{ group: 'Task', field, value: JSON.stringify(next) }],
+            'draft'
+          )
+          failure.value = result.ok ? undefined : result.message
+        } catch (error) {
+          failure.value = error.message
+        }
+      }
 
-  const context = await panel.getContext()
-  applyConfig(context)
-  panel.onConfigReloaded(applyConfig)
-  panel.onStateChange(state => void applyState(state).catch(showPanelError))
-  await applyState(context)
-}
+      function effectiveOptionValue(option) {
+        const raw = Object.hasOwn(overrides.Options, option.key)
+          ? overrides.Options[option.key]
+          : null
+        return raw ?? option.default
+      }
 
-function showPanelError(error) {
-  document.getElementById('controls').disabled = true
-  const status = document.getElementById('status')
-  status.setAttribute('data-error', '')
-  status.textContent = error.message
-}
+      function renderOptionControl(option) {
+        const t = panel.t
+        const type = option.field_type
+        const effective = effectiveOptionValue(option)
+        const save = value => saveOverride('Options', option.key, value)
 
-mountTasks().catch(showPanelError)
+        if (type === 'bool') {
+          return h(ui.SwitchTile, {
+            title: option.display,
+            checked: effective === true,
+            disabled: disabled.value,
+            onChange: checked => void save(checked),
+          })
+        }
+
+        if (type === 'select' || type === 'multi_select') {
+          const isMultiple = type === 'multi_select'
+          const selected = isMultiple ? effective ?? [] : [effective]
+          const currentValues = isMultiple ? selected : [effective, option.default]
+          const choices = Array.from(
+            new Set([...option.options, ...currentValues.filter(v => v != null)])
+          ).map(value => ({ label: value, value }))
+
+          return h(
+            antd.FormItem,
+            { label: option.display, class: 'whimbox-option-item' },
+            {
+              default: () =>
+                h(antd.Select, {
+                  size: 'large',
+                  mode: isMultiple ? 'multiple' : undefined,
+                  allowClear: !isMultiple,
+                  showSearch: !isMultiple && option.options.length > 8,
+                  placeholder: isMultiple
+                    ? t('panel.tasks.multiSelect')
+                    : option.options.length > 8
+                      ? t('panel.tasks.search')
+                      : t('panel.tasks.select'),
+                  value: isMultiple ? selected : effective ?? undefined,
+                  disabled: disabled.value,
+                  options: choices,
+                  onChange: val => {
+                    if (isMultiple) {
+                      const nextSet = new Set(Array.isArray(val) ? val : [])
+                      const previous = (effective ?? []).filter(v => nextSet.delete(v))
+                      void save([...previous, ...nextSet])
+                    } else if (val === undefined || val === null || val === '') {
+                      void save(null)
+                    } else {
+                      void save(val)
+                    }
+                  },
+                }),
+            }
+          )
+        }
+
+        if (type === 'int') {
+          return h(
+            antd.FormItem,
+            { label: option.display, class: 'whimbox-option-item' },
+            {
+              default: () =>
+                h(antd.InputNumber, {
+                  size: 'large',
+                  class: 'whimbox-full-width',
+                  value: effective ?? null,
+                  disabled: disabled.value,
+                  onChange: val => {
+                    const normalized = val === '' || val === undefined ? null : val
+                    void save(normalized)
+                  },
+                }),
+            }
+          )
+        }
+
+        return h(
+          antd.FormItem,
+          { label: option.display, class: 'whimbox-option-item' },
+          {
+            default: () =>
+              h(antd.Input, {
+                size: 'large',
+                placeholder: t('panel.tasks.text'),
+                value: effective ?? '',
+                disabled: disabled.value,
+                'onUpdate:value': val => {
+                  const normalized = val === '' ? null : val
+                  void save(normalized)
+                },
+              }),
+          }
+        )
+      }
+
+      return () => {
+        const t = panel.t
+        const cat = catalog.value
+        const hasCatalogError = !cat || cat.error !== undefined
+        const detail = failure.value ?? cat?.error
+        const statusKey = failure.value !== undefined ? 'saveFailed' : 'catalogFailed'
+        const statusText =
+          failure.value !== undefined || hasCatalogError
+            ? [t(`panel.tasks.${statusKey}`), detail].filter(Boolean).join(' · ')
+            : ''
+
+        const tasksErr = fieldErrors.value['Task.Tasks'] || ''
+        const optionsErr = fieldErrors.value['Task.Options'] || ''
+
+        if (hasCatalogError) {
+          return h('div', { class: 'whimbox-tasks-panel' }, [
+            h(
+              ui.SectionCard,
+              { variant: 'plain', title: t('panel.tasks.title') },
+              {
+                default: () =>
+                  h(antd.Alert, {
+                    type: 'warning',
+                    showIcon: true,
+                    message: statusText || t('panel.tasks.catalogFailed'),
+                  }),
+              }
+            ),
+          ])
+        }
+
+        const grouped = groupOptions(cat.options || [])
+
+        return h('div', { class: 'whimbox-tasks-panel' }, [
+          statusText
+            ? h(antd.Alert, {
+                type: 'error',
+                showIcon: true,
+                message: statusText,
+                class: 'whimbox-status-alert',
+              })
+            : null,
+          h(
+            ui.SectionCard,
+            { variant: 'plain' },
+            {
+              title: () => [
+                h('span', null, t('panel.tasks.title')),
+                cat.upstream_version
+                  ? h(
+                      antd.Tag,
+                      { class: 'whimbox-version-tag' },
+                      { default: () => `v${cat.upstream_version}` }
+                    )
+                  : null,
+              ],
+              default: () => [
+                (cat.steps || []).length > 0
+                  ? h(
+                      antd.Row,
+                      { gutter: [16, 12] },
+                      {
+                        default: () =>
+                          cat.steps.map(step => {
+                            const checked = Object.hasOwn(overrides.Tasks, step.key)
+                              ? overrides.Tasks[step.key] ?? true
+                              : true
+                            return h(
+                              antd.Col,
+                              { key: step.key, xs: 24, sm: 12, lg: 8 },
+                              {
+                                default: () =>
+                                  h(ui.SwitchTile, {
+                                    title: step.display,
+                                    checked,
+                                    disabled: disabled.value,
+                                    onChange: val => void saveOverride('Tasks', step.key, val),
+                                  }),
+                              }
+                            )
+                          }),
+                      }
+                    )
+                  : h('div', { class: 'whimbox-empty-hint' }, t('panel.tasks.stepsEmpty')),
+                h('div', { class: 'whimbox-hint' }, t('panel.tasks.stepHint')),
+                tasksErr
+                  ? h(antd.Alert, {
+                      type: 'error',
+                      showIcon: true,
+                      message: tasksErr,
+                      class: 'whimbox-field-alert',
+                    })
+                  : null,
+              ],
+            }
+          ),
+          h(
+            ui.SectionCard,
+            { variant: 'plain', title: t('panel.tasks.options') },
+            {
+              default: () => [
+                grouped.length > 0
+                  ? h(
+                      antd.Form,
+                      { layout: 'vertical', disabled: disabled.value },
+                      {
+                        default: () =>
+                          grouped.map(([groupKey, items]) =>
+                            h(
+                              antd.Row,
+                              { key: groupKey, gutter: [24, 12], class: 'whimbox-option-row' },
+                              {
+                                default: () =>
+                                  items.map(option =>
+                                    h(
+                                      antd.Col,
+                                      { key: option.key, xs: 24, md: 12, lg: 8 },
+                                      { default: () => renderOptionControl(option) }
+                                    )
+                                  ),
+                              }
+                            )
+                          ),
+                      }
+                    )
+                  : h('div', { class: 'whimbox-empty-hint' }, t('panel.tasks.optionsEmpty')),
+                optionsErr
+                  ? h(antd.Alert, {
+                      type: 'error',
+                      showIcon: true,
+                      message: optionsErr,
+                      class: 'whimbox-field-alert',
+                    })
+                  : null,
+              ],
+            }
+          ),
+        ])
+      }
+    },
+  })
+})()

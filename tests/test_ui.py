@@ -1,11 +1,14 @@
-"""验证宿主的编辑块契约和奇想盒面板产物。"""
+"""验证宿主的编辑块契约、奇想盒原生前端产物和 wheel 分发。"""
 
 import json
 import subprocess
 from pathlib import Path
+from shutil import copy2, copytree
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile
 
 from app.api import plugin_router
-from app.api._config_editors import config_detail_ui
+from app.api._config_editors import config_editor_context
 from app.config import ConfigCollection, config_manager
 from app.core import Config, Plugin
 from app.core.i18n import I18nManager
@@ -33,8 +36,11 @@ from whimbox_adapter.tools.upstream import (
     TEMPLATE_FILE,
 )
 
+NAME = "whimbox_adapter"
+SOURCE = Path(__file__).resolve().parents[1]
 PACKAGE = Path(whimbox_adapter.__file__).resolve().parent
 UI = PACKAGE / "ui"
+LOCALES = ("zh-CN", "en-US", "ja-JP")
 
 
 async def test_blocks_catalog_and_mounted_assets(monkeypatch, tmp_path_factory):
@@ -46,9 +52,7 @@ async def test_blocks_catalog_and_mounted_assets(monkeypatch, tmp_path_factory):
     await registry.activate()
     record_uid = registry.add(
         PluginRecord,
-        payload={
-            "info": {"plugin_name": "whimbox_adapter", "state": PluginState.ENABLED}
-        },
+        payload={"info": {"plugin_name": NAME, "state": PluginState.ENABLED}},
     )
     await registry.commit()
     monkeypatch.setattr(Config, "plugin_registry", registry)
@@ -58,12 +62,18 @@ async def test_blocks_catalog_and_mounted_assets(monkeypatch, tmp_path_factory):
     gate = CallGate()
     monkeypatch.setitem(Plugin._calls, record.uid, gate)
     frontend = MountedFrontend.load(
-        PACKAGE, "whimbox_adapter", "Whimbox", None, gate, block_pages={"tasks"}
+        PACKAGE, NAME, "Whimbox", None, gate, block_pages={"tasks"}
     )
     assert frontend is not None
     assert not frontend.diagnostics and not frontend.bindings
+
+    page_info = frontend.pages["tasks"]["web"]
+    assert page_info.panelApi == 2
+    assert page_info.entry == "tasks.js"
+    assert page_info.styles == ["tasks.css"]
+
     monkeypatch.setattr(Plugin, "http", HttpRegistry())
-    mount = Plugin.http.mount("whimbox_adapter", [], frontend=frontend)
+    mount = Plugin.http.mount(NAME, [], frontend=frontend)
 
     app = FastAPI()
     app.include_router(plugin_router)
@@ -71,24 +81,22 @@ async def test_blocks_catalog_and_mounted_assets(monkeypatch, tmp_path_factory):
         transport=ASGITransport(app=app), base_url="http://test"
     ) as client:
         assets = f"{mount.prefix}/ui/{frontend.revision}"
-        for name in (
-            "tasks.html",
-            "tasks.js",
-            "tasks.css",
-            "_host/panel-sdk.js",
-            "_host/panel-base.css",
-        ):
-            response = await client.get(f"{assets}/{name}")
-            assert response.status_code == 200, name
-        html = (await client.get(f"{assets}/tasks.html")).text
-        assert 'src="./_host/panel-sdk.js"' in html
-        assert 'href="./_host/panel-base.css"' in html
+        js_resp = await client.get(f"{assets}/tasks.js")
+        assert js_resp.status_code == 200
+        assert js_resp.headers["Content-Type"].startswith("text/javascript")
+        assert "__AUTO_MAS_PLUGIN_MODULE__" in js_resp.text
+        assert "__AUTO_MAS_HOST__" in js_resp.text
+
+        css_resp = await client.get(f"{assets}/tasks.css")
+        assert css_resp.status_code == 200
+        assert css_resp.headers["Content-Type"].startswith("text/css")
+
+        assert (await client.get(f"{assets}/tasks.html")).status_code == 404
 
     await Adapter().pre_enable()
     script_uid, script = await Config.add_script("Whimbox")
     script_id = str(script_uid)
-    _, documents = await Config.get_script(script_id)
-    ui = config_detail_ui(script, documents)
+    ui = config_editor_context(script)
     assert ui.blocks == [
         DeclarativeBlockOut(groups=["Info"]),
         HostBlockOut(name="game_binding"),
@@ -99,7 +107,7 @@ async def test_blocks_catalog_and_mounted_assets(monkeypatch, tmp_path_factory):
     user_uid, user = await Config.add_user(script_id)
     user_id = str(user_uid)
     _, documents = await Config.get_user(script_id, user_id)
-    ui = config_detail_ui(user, documents)
+    ui = config_editor_context(user)
     assert ui.blocks == [
         HostBlockOut(name="config_restore"),
         HostBlockOut(name="native_session"),
@@ -107,7 +115,7 @@ async def test_blocks_catalog_and_mounted_assets(monkeypatch, tmp_path_factory):
         PluginBlockOut(
             pageId="tasks",
             fallbackGroups=["Task"],
-            mount=frontend.surface_mount(name="whimbox_adapter", page="tasks"),
+            mount=frontend.surface_mount(name=NAME, page="tasks"),
         ),
         DeclarativeBlockOut(groups=["Notify"]),
         HostBlockOut(name="webhooks"),
@@ -117,7 +125,9 @@ async def test_blocks_catalog_and_mounted_assets(monkeypatch, tmp_path_factory):
         ("native", "script"),
     ]
     assert ui.nativeSession == "config"
-    assert {hint["field"]: hint["editable"] for hint in ui.hints["Task"]} == {
+    assert {
+        hint["field"]: hint["editable"] for hint in user._get_ui_hints()["Task"]
+    } == {
         "Catalog": False,
         "Tasks": True,
         "Options": True,
@@ -153,9 +163,9 @@ async def test_blocks_catalog_and_mounted_assets(monkeypatch, tmp_path_factory):
 async def test_panel_javascript_and_catalog_alignment():
     subprocess.run(["node", "--check", str(UI / "tasks.js")], check=True)
     manager = I18nManager(Config.resource_path / "i18n")
-    manager.set_package_roots({"whimbox_adapter": PACKAGE})
+    manager.set_package_roots({NAME: PACKAGE})
     catalogs = []
-    for locale in ("zh-CN", "en-US", "ja-JP"):
+    for locale in LOCALES:
         catalog = json.loads(
             (PACKAGE / "i18n" / f"{locale}.json").read_text(encoding="utf-8")
         )
@@ -165,7 +175,7 @@ async def test_panel_javascript_and_catalog_alignment():
         )
         catalogs.append(catalog.keys())
         messages, _ = await manager.get_messages(locale)
-        plugin = messages["plugins"]["whimbox_adapter"]
+        plugin = messages["plugins"][NAME]
         assert (
             plugin["panel"]["tasks"]["title"]
             == catalog["plugins.whimbox_adapter.panel.tasks.title"]
@@ -175,3 +185,34 @@ async def test_panel_javascript_and_catalog_alignment():
             == catalog["plugins.whimbox_adapter.config.Info.Base.options.native"]
         )
     assert catalogs[0] == catalogs[1] == catalogs[2]
+
+
+def test_wheel_contains_ui_and_locales(monkeypatch):
+    from setuptools.build_meta import build_wheel
+
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        sources = root / "sources"
+        sources.mkdir()
+        for filename in (
+            "pyproject.toml",
+            "README.md",
+            "LICENSE",
+            "MANIFEST.in",
+            "CHANGELOG.md",
+        ):
+            copy2(SOURCE / filename, sources)
+        copytree(SOURCE / "src" / NAME, sources / "src" / NAME)
+        with monkeypatch.context() as patch:
+            patch.chdir(sources)
+            wheel = root / build_wheel(str(root))
+        with ZipFile(wheel) as archive:
+            names = set(archive.namelist())
+            required = {
+                f"{NAME}/ui/manifest.json",
+                f"{NAME}/ui/tasks.js",
+                f"{NAME}/ui/tasks.css",
+                *(f"{NAME}/i18n/{locale}.json" for locale in LOCALES),
+            }
+            assert required <= names
+            assert f"{NAME}/ui/tasks.html" not in names
