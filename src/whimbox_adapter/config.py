@@ -13,7 +13,9 @@ from auto_mas_core import (
     HostBlock,
     PluginBlock,
     ScriptEntry,
+    UiVisibility,
     UserEntry,
+    ui_visibility,
 )
 from auto_mas_core.host.config import (
     ConfigCollection,
@@ -53,10 +55,13 @@ class WhimboxUserConfig(UserEntry):
     configs/config.json。
     """
 
-    ui_native_session = "config"
+    @ui_visibility("action.edit_native")
+    def _edit_native_visibility(self) -> UiVisibility:
+        return self.native_config_visibility()
+
     ui_blocks = (
         HostBlock("config_restore"),
-        HostBlock("native_session"),
+        DeclarativeBlock(("action",)),
         DeclarativeBlock(("Info", "OneDragon")),
         PluginBlock("tasks", fallback_groups=("Task",)),
         DeclarativeBlock(("Notify",)),
