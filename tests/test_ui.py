@@ -102,7 +102,7 @@ async def test_blocks_catalog_and_mounted_assets(monkeypatch, tmp_path_factory):
         HostBlockOut(name="game_binding"),
         DeclarativeBlockOut(groups=["Run", "Update"]),
     ]
-    assert not ui.backupTargets and ui.nativeSession is None
+    assert not ui.backupTargets and not script._get_ui_hints().get("action")
 
     user_uid, user = await Config.add_user(script_id)
     user_id = str(user_uid)
@@ -110,7 +110,7 @@ async def test_blocks_catalog_and_mounted_assets(monkeypatch, tmp_path_factory):
     ui = config_editor_context(user)
     assert ui.blocks == [
         HostBlockOut(name="config_restore"),
-        HostBlockOut(name="native_session"),
+        DeclarativeBlockOut(groups=["action"]),
         DeclarativeBlockOut(groups=["Info", "OneDragon"]),
         PluginBlockOut(
             pageId="tasks",
@@ -124,7 +124,10 @@ async def test_blocks_catalog_and_mounted_assets(monkeypatch, tmp_path_factory):
         ("mas", "user"),
         ("native", "script"),
     ]
-    assert ui.nativeSession == "config"
+    assert any(
+        hint["field"] == "edit_native" and hint["editable"]
+        for hint in user._get_ui_hints()["action"]
+    )
     assert {
         hint["field"]: hint["editable"] for hint in user._get_ui_hints()["Task"]
     } == {
