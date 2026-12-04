@@ -1,6 +1,13 @@
 {
   "manifestVersion": 1,
   "pages": {
+    "basic-info": {
+      "web": {
+        "entry": "basic-info.js",
+        "panelApi": 2,
+        "styles": ["basic-info.css"]
+      }
+    },
     "tasks": {
       "web": {
         "entry": "tasks.js",

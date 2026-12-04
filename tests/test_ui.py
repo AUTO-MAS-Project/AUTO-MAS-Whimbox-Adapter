@@ -62,7 +62,7 @@ async def test_blocks_catalog_and_mounted_assets(monkeypatch, tmp_path_factory):
     gate = CallGate()
     monkeypatch.setitem(Plugin._calls, record.uid, gate)
     frontend = MountedFrontend.load(
-        PACKAGE, NAME, "Whimbox", None, gate, block_pages={"tasks"}
+        PACKAGE, NAME, "Whimbox", None, gate, block_pages={"basic-info", "tasks"}
     )
     assert frontend is not None
     assert not frontend.diagnostics and not frontend.bindings
@@ -81,15 +81,16 @@ async def test_blocks_catalog_and_mounted_assets(monkeypatch, tmp_path_factory):
         transport=ASGITransport(app=app), base_url="http://test"
     ) as client:
         assets = f"{mount.prefix}/ui/{frontend.revision}"
-        js_resp = await client.get(f"{assets}/tasks.js")
-        assert js_resp.status_code == 200
-        assert js_resp.headers["Content-Type"].startswith("text/javascript")
-        assert "__AUTO_MAS_PLUGIN_MODULE__" in js_resp.text
-        assert "__AUTO_MAS_HOST__" in js_resp.text
+        for page in ("basic-info", "tasks"):
+            js_resp = await client.get(f"{assets}/{page}.js")
+            assert js_resp.status_code == 200
+            assert js_resp.headers["Content-Type"].startswith("text/javascript")
+            assert "__AUTO_MAS_PLUGIN_MODULE__" in js_resp.text
+            assert "__AUTO_MAS_HOST__" in js_resp.text
 
-        css_resp = await client.get(f"{assets}/tasks.css")
-        assert css_resp.status_code == 200
-        assert css_resp.headers["Content-Type"].startswith("text/css")
+            css_resp = await client.get(f"{assets}/{page}.css")
+            assert css_resp.status_code == 200
+            assert css_resp.headers["Content-Type"].startswith("text/css")
 
         assert (await client.get(f"{assets}/tasks.html")).status_code == 404
 
@@ -111,7 +112,12 @@ async def test_blocks_catalog_and_mounted_assets(monkeypatch, tmp_path_factory):
     assert ui.blocks == [
         HostBlockOut(name="config_restore"),
         HostBlockOut(name="native_session"),
-        DeclarativeBlockOut(groups=["Info", "OneDragon"]),
+        PluginBlockOut(
+            pageId="basic-info",
+            fallbackGroups=["Info"],
+            mount=frontend.surface_mount(name=NAME, page="basic-info"),
+        ),
+        DeclarativeBlockOut(groups=["OneDragon"]),
         PluginBlockOut(
             pageId="tasks",
             fallbackGroups=["Task"],
@@ -161,7 +167,8 @@ async def test_blocks_catalog_and_mounted_assets(monkeypatch, tmp_path_factory):
 
 
 async def test_panel_javascript_and_catalog_alignment():
-    subprocess.run(["node", "--check", str(UI / "tasks.js")], check=True)
+    for path in sorted(UI.glob("*.js")):
+        subprocess.run(["node", "--check", str(path)], check=True)
     manager = I18nManager(Config.resource_path / "i18n")
     manager.set_package_roots({NAME: PACKAGE})
     catalogs = []
@@ -210,6 +217,8 @@ def test_wheel_contains_ui_and_locales(monkeypatch):
             names = set(archive.namelist())
             required = {
                 f"{NAME}/ui/manifest.json",
+                f"{NAME}/ui/basic-info.js",
+                f"{NAME}/ui/basic-info.css",
                 f"{NAME}/ui/tasks.js",
                 f"{NAME}/ui/tasks.css",
                 *(f"{NAME}/i18n/{locale}.json" for locale in LOCALES),
