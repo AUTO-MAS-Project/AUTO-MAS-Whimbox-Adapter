@@ -114,10 +114,9 @@ async def test_blocks_catalog_and_mounted_assets(monkeypatch, tmp_path_factory):
         HostBlockOut(name="native_session"),
         PluginBlockOut(
             pageId="basic-info",
-            fallbackGroups=["Info"],
+            fallbackGroups=["Info", "OneDragon"],
             mount=frontend.surface_mount(name=NAME, page="basic-info"),
         ),
-        DeclarativeBlockOut(groups=["OneDragon"]),
         PluginBlockOut(
             pageId="tasks",
             fallbackGroups=["Task"],
