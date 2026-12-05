@@ -30,9 +30,12 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
             return {
               ...group,
               // 宿主在通知前独立渲染脚本钩子，旧版声明式表单无需重复展示。
-              hints: group.hints.filter(hint =>
-                supportsBasicInfo ? sourceFields.has(hint.field) : !scriptHooks.has(hint.field)
-              ),
+              hints: group.hints.filter(hint => {
+                if (hint.field === 'IfQuickConfig' && panel.values.value.Info?.Base !== 'native') {
+                  return false
+                }
+                return supportsBasicInfo ? sourceFields.has(hint.field) : !scriptHooks.has(hint.field)
+              }),
             }
           })
         ),
