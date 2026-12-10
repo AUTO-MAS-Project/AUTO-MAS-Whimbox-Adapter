@@ -11,11 +11,11 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
+
 from app.config import ConfigCollection
 from app.models.task import TaskItem, TaskScriptItem, TaskUserItem
 from app.services import script_install
 from app.utils import UTC4
-
 from whimbox_adapter.auto_proxy import AutoProxyTask
 from whimbox_adapter.config import WhimboxConfig, WhimboxUserConfig
 from whimbox_adapter.contracts import WhimboxRunEvent
@@ -151,7 +151,7 @@ async def test_proxy_result_or_cancel_restores_before_releasing_user_lock(
         launcher=launcher,
         feed_factory=Feed,
     )
-    monkeypatch.setattr(expander, "build_worker", lambda *args: worker)
+    monkeypatch.setattr(expander, "build_worker", lambda *args, device=None: worker)
     expander.start()
     await asyncio.wait_for(entered.wait(), 5)
     if cancel:
@@ -318,7 +318,7 @@ async def test_unconfirmed_stop_preserves_overlay_and_reserves_install(
         feed_factory=Feed,
     )
     monkeypatch.setattr(worker, "run_user_scripts_after", AsyncMock())
-    monkeypatch.setattr(manager, "AutoProxyTask", lambda *_: worker)
+    monkeypatch.setattr(manager, "AutoProxyTask", lambda *_, device=None: worker)
 
     try:
         await asyncio.wait_for(expander.run(), 5)
@@ -445,7 +445,7 @@ async def test_failed_restore_blocks_reuse_until_recovered(
         feed_factory=feed_factory,
     )
     monkeypatch.setattr(worker, "run_user_scripts_after", AsyncMock())
-    monkeypatch.setattr(manager, "AutoProxyTask", lambda *_: worker)
+    monkeypatch.setattr(manager, "AutoProxyTask", lambda *_, device=None: worker)
 
     await asyncio.wait_for(expander.run(), 8)
     assert user.info.status == "异常"
@@ -503,7 +503,6 @@ async def test_desktop_cleanup_preserves_another_process_using_the_installation(
         DesktopProcessTarget,
         desktop_process_target,
     )
-
     from whimbox_adapter.tools import launcher
 
     exe = tmp_path / launcher.REL_PYTHON_EXE
@@ -536,7 +535,6 @@ async def test_backend_exit_is_visible_while_game_is_still_retained(
         DesktopProcessTarget,
         desktop_process_target,
     )
-
     from whimbox_adapter.tools.launcher import EmbeddedPythonLauncher
 
     launcher = EmbeddedPythonLauncher(tmp_path, use_admin=False)

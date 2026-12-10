@@ -50,9 +50,9 @@ logger = get_logger("奇想盒 脚本设置")
 class ScriptConfigTask(ScriptConfigWorker):
     """无参数启动奇想盒 app，供用户修改程序设置（原生 GUI 原生来源）。"""
 
-    def __init__(self, expander, user, config):
+    def __init__(self, expander, user, config, *, device=None):
         """绑定配置会话的运行节点，原生 GUI 使用托管配置目录。"""
-        super().__init__(expander, user, config)
+        super().__init__(expander, user, config, device=device)
         self.script_config = expander.script_config
         self.cur_user_item = user
         self.process_manager = ProcessManager()

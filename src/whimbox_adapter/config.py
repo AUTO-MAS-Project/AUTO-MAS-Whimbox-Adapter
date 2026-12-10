@@ -13,7 +13,9 @@ from auto_mas_core import (
     HostBlock,
     PluginBlock,
     ScriptEntry,
+    UiVisibility,
     UserEntry,
+    ui_visibility,
 )
 from auto_mas_core.host.config import (
     ConfigCollection,
@@ -45,6 +47,14 @@ from .desktop_session import DesktopSessionRunFields
 
 
 class WhimboxUserConfig(UserEntry):
+    @ui_visibility("game.game_id")
+    def _game_visibility(self) -> UiVisibility:
+        return UiVisibility.HIDE
+
+    @ui_visibility("game.device_id")
+    def _inherited_device_visibility(self) -> UiVisibility:
+        return UiVisibility.HIDE
+
     """奇想盒账号配置（无限暖暖，一条龙配置档）
 
     一条龙字段定义与值域完全来自上游安装目录三件套（任务目录，运行时读取），
@@ -53,10 +63,13 @@ class WhimboxUserConfig(UserEntry):
     configs/config.json。
     """
 
-    ui_native_session = "config"
+    @ui_visibility("action.edit_native")
+    def _edit_native_visibility(self) -> UiVisibility:
+        return self.native_config_visibility()
+
     ui_blocks = (
         HostBlock("config_restore"),
-        HostBlock("native_session"),
+        DeclarativeBlock(("action",)),
         PluginBlock("basic-info", fallback_groups=("Info", "OneDragon")),
         PluginBlock("tasks", fallback_groups=("Task",)),
         DeclarativeBlock(("Notify",)),
@@ -232,6 +245,14 @@ class WhimboxUserConfig(UserEntry):
 
 
 class WhimboxConfig(ScriptEntry):
+    @ui_visibility("game.game_id")
+    def _game_visibility(self) -> UiVisibility:
+        return UiVisibility.HIDE
+
+    @ui_visibility("game.device_id")
+    def _device_visibility(self) -> UiVisibility:
+        return UiVisibility.HIDE
+
     "奇想盒配置（无限暖暖，BetterGI 线：无头 CLI + 日志面判定）"
 
     ui_blocks = (

@@ -6,6 +6,8 @@ from uuid import uuid4
 
 import httpx
 import pytest
+from fastapi import FastAPI
+
 from app.config import ConfigCollection, config_manager
 from app.core import Config, Plugin
 from app.core.config.upgrade import convert_legacy
@@ -14,8 +16,6 @@ from app.plugin.calls import CallGate
 from app.plugin.openapi import bind_openapi
 from app.plugin.types import PluginState
 from app.utils import io
-from fastapi import FastAPI
-
 from whimbox_adapter.config import WhimboxConfig
 from whimbox_adapter.plugin import Plugin as Adapter
 
@@ -128,12 +128,17 @@ async def test_public_crud_restore_and_plugin_capabilities(
                 "/api/scripts/update",
                 json={
                     "scriptId": sid,
-                    "data": {"Run": {"ExecutionSession": "desktop"}},
+                    "data": {
+                        "Info": {"Name": "已编辑托管"},
+                        "Run": {"ExecutionSession": "desktop"},
+                    },
                 },
             )
         ).json()
         assert updated["code"] == 200, updated
-        assert scripts[sid].Run.ExecutionSession == "desktop"
+        assert scripts[sid].Info.Name == "已编辑托管"
+        # 分身由宿主的全局清单配置。托管编辑器跳过留给旧档迁移的隐藏值。
+        assert scripts[sid].Run.ExecutionSession == "main"
         added = (
             await client.post("/api/scripts/user/add", json={"scriptId": sid})
         ).json()

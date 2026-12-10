@@ -7,6 +7,10 @@ from shutil import copy2, copytree
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
+
+import whimbox_adapter
 from app.api import plugin_router
 from app.api._config_editors import config_editor_context
 from app.config import ConfigCollection, config_manager
@@ -18,10 +22,6 @@ from app.plugin.calls import CallGate
 from app.plugin.frontend import MountedFrontend
 from app.plugin.http import HttpRegistry
 from app.plugin.types import PluginState
-from fastapi import FastAPI
-from httpx import ASGITransport, AsyncClient
-
-import whimbox_adapter
 from whimbox_adapter.config import WhimboxConfig
 from whimbox_adapter.plugin import Plugin as Adapter
 from whimbox_adapter.tools.upstream import (
@@ -103,7 +103,7 @@ async def test_blocks_catalog_and_mounted_assets(monkeypatch, tmp_path_factory):
         HostBlockOut(name="game_binding"),
         DeclarativeBlockOut(groups=["Run", "Update"]),
     ]
-    assert not ui.backupTargets and ui.nativeSession is None
+    assert not ui.backupTargets and not script._get_ui_hints().get("action")
 
     user_uid, user = await Config.add_user(script_id)
     user_id = str(user_uid)
@@ -111,7 +111,7 @@ async def test_blocks_catalog_and_mounted_assets(monkeypatch, tmp_path_factory):
     ui = config_editor_context(user)
     assert ui.blocks == [
         HostBlockOut(name="config_restore"),
-        HostBlockOut(name="native_session"),
+        DeclarativeBlockOut(groups=["action"]),
         PluginBlockOut(
             pageId="basic-info",
             fallbackGroups=["Info", "OneDragon"],
@@ -129,7 +129,10 @@ async def test_blocks_catalog_and_mounted_assets(monkeypatch, tmp_path_factory):
         ("mas", "user"),
         ("native", "script"),
     ]
-    assert ui.nativeSession == "config"
+    assert any(
+        hint["field"] == "edit_native" and hint["editable"]
+        for hint in user._get_ui_hints()["action"]
+    )
     assert {
         hint["field"]: hint["editable"] for hint in user._get_ui_hints()["Task"]
     } == {
