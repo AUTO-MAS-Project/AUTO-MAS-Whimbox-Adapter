@@ -151,7 +151,7 @@ async def test_proxy_result_or_cancel_restores_before_releasing_user_lock(
         launcher=launcher,
         feed_factory=Feed,
     )
-    monkeypatch.setattr(expander, "build_worker", lambda *args: worker)
+    monkeypatch.setattr(expander, "build_worker", lambda *args, device=None: worker)
     expander.start()
     await asyncio.wait_for(entered.wait(), 5)
     if cancel:
@@ -318,7 +318,7 @@ async def test_unconfirmed_stop_preserves_overlay_and_reserves_install(
         feed_factory=Feed,
     )
     monkeypatch.setattr(worker, "run_user_scripts_after", AsyncMock())
-    monkeypatch.setattr(manager, "AutoProxyTask", lambda *_: worker)
+    monkeypatch.setattr(manager, "AutoProxyTask", lambda *_, device=None: worker)
 
     try:
         await asyncio.wait_for(expander.run(), 5)
@@ -445,7 +445,7 @@ async def test_failed_restore_blocks_reuse_until_recovered(
         feed_factory=feed_factory,
     )
     monkeypatch.setattr(worker, "run_user_scripts_after", AsyncMock())
-    monkeypatch.setattr(manager, "AutoProxyTask", lambda *_: worker)
+    monkeypatch.setattr(manager, "AutoProxyTask", lambda *_, device=None: worker)
 
     await asyncio.wait_for(expander.run(), 8)
     assert user.info.status == "异常"

@@ -76,6 +76,7 @@ logger = get_logger("托管管理 API")
     "/whimbox/task-catalog",
     tags=["Whimbox"],
     summary="获取奇想盒一条龙任务目录",
+    operation_id="get_whimbox_task_catalog_api_api_scripts_whimbox_task_catalog_get",
     openapi_extra={"x-auto-mas-mcp": True},
     response_model=WhimboxTaskCatalogOut,
     status_code=200,

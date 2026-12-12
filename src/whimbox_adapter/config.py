@@ -5,8 +5,8 @@ from __future__ import annotations
 import json
 from copy import deepcopy
 from dataclasses import asdict
-from datetime import datetime
-from typing import Annotated, Literal
+from datetime import datetime, tzinfo
+from typing import Annotated, Any, Literal
 
 from auto_mas_core import (
     DeclarativeBlock,
@@ -35,18 +35,67 @@ from auto_mas_core.host.config_types import (
 )
 from auto_mas_core.host.models_config_queue import Webhook
 from auto_mas_core.host.models_config_shared import (
-    _tag_notes,
-    _tag_proxy,
-    _tag_remained_days,
     none_as,
 )
+from auto_mas_core.host.utils import UTC4
 from auto_mas_core.host.utils import constants as _utils_constants
 from pydantic import Field
 
 from .desktop_session import DesktopSessionRunFields
 
 
+# 专项自行生成账号标签，不依赖宿主私有展示函数。
+def _tag_notes(config: Any) -> dict:
+    """备注标签。"""
+    notes = config.Info.Notes
+    return {
+        "text": (f"备注：{notes}" if len(notes) <= 20 else f"备注：{notes[:20]}..."),
+        "color": "default",
+    }
+
+
+def _tag_proxy(config: Any, label: str = "日常", tz: tzinfo = UTC4) -> dict:
+    """上次代理标签（默认使用东4区时间，tz 为游戏日时区），label 区分日常/任务文案。"""
+    if (
+        config.Data.LastProxyDate.astimezone(tz).date() == datetime.now(tz=tz).date()
+        and config.Data.ProxyTimes > 0
+    ):
+        return {"text": f"{label}：已代理{config.Data.ProxyTimes}次", "color": "green"}
+    return {"text": f"{label}：未代理", "color": "orange"}
+
+
+def _tag_remained_days(config: Any) -> dict:
+    """剩余天数标签。"""
+    remained_day = config.Info.RemainedDay
+    if remained_day == -1:
+        tag_color = "default"
+    elif remained_day == 0:
+        tag_color = "red"
+    elif remained_day <= 3:
+        tag_color = "orange"
+    elif remained_day <= 7:
+        tag_color = "yellow"
+    elif remained_day <= 30:
+        tag_color = "blue"
+    else:
+        tag_color = "green"
+    return {
+        "text": (
+            f"剩余天数：{remained_day}天" if remained_day >= 0 else "剩余天数：无期限"
+        ),
+        "color": tag_color,
+    }
+
+
 class WhimboxUserConfig(UserEntry):
+    @ui_visibility("game.game_id")
+    def _game_visibility(self) -> UiVisibility:
+        return UiVisibility.HIDE
+
+    @ui_visibility("game.device_id")
+    def _inherited_device_visibility(self) -> UiVisibility:
+        return UiVisibility.HIDE
+
     """奇想盒账号配置（无限暖暖，一条龙配置档）
 
     一条龙字段定义与值域完全来自上游安装目录三件套（任务目录，运行时读取），
@@ -62,7 +111,7 @@ class WhimboxUserConfig(UserEntry):
     ui_blocks = (
         HostBlock("config_restore"),
         DeclarativeBlock(("action",)),
-        DeclarativeBlock(("Info", "OneDragon")),
+        PluginBlock("basic-info", fallback_groups=("Info", "OneDragon")),
         PluginBlock("tasks", fallback_groups=("Task",)),
         DeclarativeBlock(("Notify",)),
         HostBlock("webhooks"),
@@ -237,6 +286,14 @@ class WhimboxUserConfig(UserEntry):
 
 
 class WhimboxConfig(ScriptEntry):
+    @ui_visibility("game.game_id")
+    def _game_visibility(self) -> UiVisibility:
+        return UiVisibility.HIDE
+
+    @ui_visibility("game.device_id")
+    def _device_visibility(self) -> UiVisibility:
+        return UiVisibility.HIDE
+
     "奇想盒配置（无限暖暖，BetterGI 线：无头 CLI + 日志面判定）"
 
     ui_blocks = (

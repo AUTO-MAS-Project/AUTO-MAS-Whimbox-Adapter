@@ -1,0 +1,13 @@
+.whimbox-basic-info {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.whimbox-basic-info > :first-child {
+  margin-block-end: 0;
+}
+
+.whimbox-basic-info-source > .plugin-form > .section-list > .ui-section-card > .section-header {
+  display: none;
+}

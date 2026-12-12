@@ -69,5 +69,11 @@
   "plugins.whimbox_adapter.panel.tasks.text": "Enter a value",
   "plugins.whimbox_adapter.panel.tasks.title": "One-dragon flow",
   "plugins.whimbox_adapter.script.config.Info.Name.label": "Managed script name",
-  "plugins.whimbox_adapter.user.config.Info.Name.label": "Account name"
+  "plugins.whimbox_adapter.user.config.Info.Name.label": "Account name",
+  "plugins.whimbox_adapter.scripts.type.Whimbox": "Whimbox",
+  "plugins.whimbox_adapter.scripts.create.typeDesc.Whimbox": "Infinity Nikki Whimbox · scheduled OneDragon daily automation",
+  "plugins.whimbox_adapter.comp.configureWhimbox": "Configure Whimbox",
+  "plugins.whimbox_adapter.scripts.mask.whimboxTitle": "Whimbox native setup in progress",
+  "plugins.whimbox_adapter.scripts.mask.whimboxDesc": "Finish your setup inside Whimbox: download pathing routes, configure the model and keybinds.",
+  "plugins.whimbox_adapter.scripts.mask.whimboxUnlockTip": "When you are done, click \"Save and close\" to end this session (MAS does not write to the native configuration; a snapshot is archived before and after)."
 }

@@ -65,9 +65,9 @@ async def check_prefetch(config):
 
 
 class WhimboxManager(UserExpander):
-    def __init__(self, script, config):
+    def __init__(self, script, config, *, device=None):
         """接收已锁托管；用户列表、用户锁与执行清理由标准 L3/L4 持有。"""
-        super().__init__(script, config)
+        super().__init__(script, config, device=device)
         self._resources = ExitStack()
         self.begin_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
@@ -208,16 +208,16 @@ class WhimboxManager(UserExpander):
         elif marker.exists() or marker.is_symlink():
             raise WhimboxUpdateUnsafeError(RECOVERY_HINT)
 
-    def build_worker(self, user, config):
+    def build_worker(self, user, config, *, device=None):
         """按插件声明的真实模式派发已锁用户。"""
         root = self.script_config.Info.RootPath
         script_install.assert_no_pending_process(root)
         if WheelAssetsConfigSurface(root).has_pending_overlay():
             raise script_install.InstallUnsafeError("奇想盒上次运行的原生配置尚未恢复")
         if self.task_info.mode == TaskMode.AUTO_PROXY:
-            return AutoProxyTask(self, user, config)
+            return AutoProxyTask(self, user, config, device=device)
         if self.task_info.mode == TaskMode.SCRIPT_CONFIG:
-            return ScriptConfigTask(self, user, config)
+            return ScriptConfigTask(self, user, config, device=device)
         raise ValueError("奇想盒不支持该任务模式")
 
     async def finish(self):

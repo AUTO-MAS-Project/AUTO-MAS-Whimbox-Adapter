@@ -124,13 +124,14 @@ class AutoProxyTask(AutoProxyWorker):
         user,
         config,
         *,
+        device=None,
         config_surface=None,
         launcher=None,
         parser=None,
         feed_factory=None,
     ):
         """接收 L3 已锁定的账号，建立本次执行拥有的进程、日志和恢复状态。"""
-        super().__init__(expander, user, config)
+        super().__init__(expander, user, config, device=device)
         if not isinstance(config, WhimboxUserConfig):
             raise TypeError("奇想盒执行器需要已锁定的奇想盒账号配置")
         self.script_config = expander.script_config

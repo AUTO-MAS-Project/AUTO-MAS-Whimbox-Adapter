@@ -85,7 +85,7 @@ jobs:
 
   publish:
     name: 发布到 PyPI
-    needs: build
+    needs: [build, mas-plugin-compliance-release]
     if: github.repository == 'AUTO-MAS-Project/AUTO-MAS-Whimbox-Adapter' && github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     environment:
@@ -100,3 +100,31 @@ jobs:
           path: dist/
       - name: 使用 Trusted Publishing 上传
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  mas-plugin-compliance:
+    name: MAS 插件合规检查（PR 观察）
+    needs: build
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+    uses: AUTO-MAS-Project/AUTO-MAS/.github/workflows/plugin-compliance-wheel-reusable.yml@e9a55e83ba4d1b3aa9fedf1c4f0dbf2137368943 # SDK 5.10.0b2.dev2
+    with:
+      wheel_artifact_name: python-distributions
+      expected_wheels: 1
+      host_sha: e9a55e83ba4d1b3aa9fedf1c4f0dbf2137368943
+      enforcement: shadow
+      release_mode: false
+
+  mas-plugin-compliance-release:
+    name: MAS 插件合规检查（发版门禁）
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    permissions:
+      contents: read
+    uses: AUTO-MAS-Project/AUTO-MAS/.github/workflows/plugin-compliance-wheel-reusable.yml@e9a55e83ba4d1b3aa9fedf1c4f0dbf2137368943 # SDK 5.10.0b2.dev2
+    with:
+      wheel_artifact_name: python-distributions
+      expected_wheels: 1
+      host_sha: e9a55e83ba4d1b3aa9fedf1c4f0dbf2137368943
+      enforcement: enforce-new
+      release_mode: false
