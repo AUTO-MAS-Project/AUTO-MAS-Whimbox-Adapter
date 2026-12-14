@@ -7,9 +7,11 @@ from shutil import copy2, copytree
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
+import pytest
 from app.api import plugin_router
 from app.api._config_editors import config_editor_context
 from app.config import ConfigCollection, config_manager
+from app.config.errors import ConfigAggregateError
 from app.core import Config, Plugin
 from app.core.i18n import I18nManager
 from app.models.config import PluginRecord, PluginRegistryCollection
@@ -65,7 +67,7 @@ async def test_blocks_catalog_and_mounted_assets(monkeypatch, tmp_path_factory):
         PACKAGE, NAME, "Whimbox", None, gate, block_pages={"basic-info", "tasks"}
     )
     assert frontend is not None
-    assert not frontend.diagnostics and not frontend.bindings
+    assert not frontend.diagnostics
 
     page_info = frontend.pages["tasks"]["web"]
     assert page_info.panelApi == 2
@@ -81,7 +83,7 @@ async def test_blocks_catalog_and_mounted_assets(monkeypatch, tmp_path_factory):
         transport=ASGITransport(app=app), base_url="http://test"
     ) as client:
         assets = f"{mount.prefix}/ui/{frontend.revision}"
-        for page in ("basic-info", "tasks"):
+        for page in ("basic-info", "tasks", "script"):
             js_resp = await client.get(f"{assets}/{page}.js")
             assert js_resp.status_code == 200
             assert js_resp.headers["Content-Type"].startswith("text/javascript")
@@ -98,11 +100,10 @@ async def test_blocks_catalog_and_mounted_assets(monkeypatch, tmp_path_factory):
     script_uid, script = await Config.add_script("Whimbox")
     script_id = str(script_uid)
     ui = config_editor_context(script)
-    assert ui.blocks == [
-        DeclarativeBlockOut(groups=["Info"]),
-        HostBlockOut(name="game_binding"),
-        DeclarativeBlockOut(groups=["Run", "Update"]),
-    ]
+    assert ui.blocks is None
+    assert ui.frontendSurfaces["script"] == frontend.surface_mount(
+        name=NAME, page="script"
+    )
     assert not ui.backupTargets and not script._get_ui_hints().get("action")
 
     user_uid, user = await Config.add_user(script_id)
@@ -147,6 +148,7 @@ async def test_blocks_catalog_and_mounted_assets(monkeypatch, tmp_path_factory):
     upstream.mkdir(parents=True)
     (root / APP_EXE_NAME).touch()
     (root / REL_PYTHON_EXE).touch()
+    (root / REL_SITE_PACKAGES / "whimbox-3.3.3.dist-info").mkdir()
     for filename, payload in {
         TEMPLATE_FILE: {
             STEPS_SECTION: {"daily": {"description": "Daily"}},
@@ -157,6 +159,16 @@ async def test_blocks_catalog_and_mounted_assets(monkeypatch, tmp_path_factory):
     }.items():
         (upstream / filename).write_text(json.dumps(payload), encoding="utf-8")
     await Config.update_script(script_id, {"Info": {"RootPath": str(root)}})
+    _, script_documents = await Config.get_script(script_id)
+    assert script_documents[script_id]["Info"]["UpstreamVersion"] == "3.3.3"
+    assert (
+        "UpstreamVersion"
+        not in script.model_dump(context={"audience": "persist"})["Info"]
+    )
+    invalid = tmp_path_factory.mktemp("missing-whimbox-executable")
+    with pytest.raises(ConfigAggregateError, match=APP_EXE_NAME):
+        await Config.update_script(script_id, {"Info": {"RootPath": str(invalid)}})
+    assert script.Info.RootPath == root
     await Config.update_user(script_id, user_id, {"Task": {"Tasks": '{"daily":false}'}})
     _, documents = await Config.get_user(script_id, user_id)
     task = documents[user_id]["Task"]

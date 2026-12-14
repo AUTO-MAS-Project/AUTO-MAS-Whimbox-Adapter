@@ -16,6 +16,8 @@
 #   Contact: DLmaster_361@163.com
 """托管管理：奇想盒 路由与端点专用模型。"""
 
+from uuid import UUID
+
 from auto_mas_core.host.models_schema import (
     OutBase,
 )
@@ -68,8 +70,25 @@ class WhimboxTaskCatalogOut(OutBase):
     data: WhimboxTaskCatalogData = Field(default_factory=WhimboxTaskCatalogData)
 
 
+class WhimboxInstallPathIn(BaseModel):
+    scriptId: UUID
+    path: str = Field(min_length=1, max_length=32767)
+
+
 router = APIRouter()
 logger = get_logger("托管管理 API")
+
+
+@router.post("/whimbox/validate-install-path", response_model=OutBase)
+async def validate_install_path(body: WhimboxInstallPathIn) -> OutBase:
+    """目录选择与手输共用写入前校验，避免宿主把无效路径归一化为空。"""
+    from whimbox_adapter.api_service import check_install_path
+
+    try:
+        check_install_path(body.scriptId, body.path)
+    except (KeyError, TypeError, ValueError) as error:
+        return OutBase(code=400, status="error", message=str(error))
+    return OutBase()
 
 
 @router.get(

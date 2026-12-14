@@ -1,0 +1,55 @@
+@scope (.mas-plugin-root[data-plugin-id="whimbox_adapter"]) {
+  .whimbox-script-card {
+    overflow: hidden;
+  }
+
+  .whimbox-script-card .ant-card-head {
+    background: var(--ant-color-bg-container);
+    padding: 24px 32px;
+  }
+
+  .whimbox-script-card .ant-card-body {
+    padding: 32px;
+  }
+
+  .whimbox-script-tag {
+    border-radius: 8px;
+    padding: 8px 16px;
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  .whimbox-script-card .ant-form-item {
+    margin-bottom: 24px;
+  }
+
+  .whimbox-script-card .section-header {
+    padding-bottom: 8px;
+    border-bottom-width: 2px;
+  }
+
+  .whimbox-script-card .section-header h3 {
+    gap: 12px;
+    font-size: 20px;
+    line-height: inherit;
+  }
+
+  .whimbox-script-card .section-header h3::before {
+    height: 24px;
+    background: linear-gradient(135deg, var(--ant-color-primary), var(--ant-color-primary-hover));
+  }
+
+  .whimbox-script-card .ui-section-card--plain {
+    margin-bottom: 16px;
+  }
+
+  .whimbox-script-full-width {
+    width: 100%;
+  }
+
+  @media (max-width: 768px) {
+    .whimbox-script-card .ant-card-body {
+      padding: 20px;
+    }
+  }
+}
