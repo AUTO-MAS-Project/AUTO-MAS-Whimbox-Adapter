@@ -14,7 +14,14 @@
         "panelApi": 2,
         "styles": ["tasks.css"]
       }
+    },
+    "script": {
+      "web": {
+        "entry": "script.js",
+        "panelApi": 2,
+        "styles": ["script.css"]
+      }
     }
   },
-  "bindings": []
+  "bindings": [{ "surface": "script", "scriptType": "Whimbox", "page": "script" }]
 }

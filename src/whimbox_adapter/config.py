@@ -6,7 +6,8 @@ import json
 from copy import deepcopy
 from dataclasses import asdict
 from datetime import datetime, tzinfo
-from typing import Annotated, Any, Literal
+from pathlib import Path
+from typing import Annotated, Any, Literal, cast
 
 from auto_mas_core import (
     DeclarativeBlock,
@@ -20,6 +21,7 @@ from auto_mas_core import (
 from auto_mas_core.host.config import (
     ConfigCollection,
     ConfigGroup,
+    FieldChangeEvent,
     Virtual,
     collection,
     legacy,
@@ -296,11 +298,7 @@ class WhimboxConfig(ScriptEntry):
 
     "奇想盒配置（无限暖暖，BetterGI 线：无头 CLI + 日志面判定）"
 
-    ui_blocks = (
-        DeclarativeBlock(("Info",)),
-        HostBlock("game_binding"),
-        DeclarativeBlock(("Run", "Update")),
-    )
+    ui_auto_save = True
 
     class InfoFields(ConfigGroup):
         Name: str = Field(
@@ -312,7 +310,26 @@ class WhimboxConfig(ScriptEntry):
             description="奇想盒安装根目录（whimbox_app.exe 所在目录；configs/logs 与其同级）",
         )
 
+        UpstreamVersion: Virtual[str] = None
+
     Info: InfoFields = Field(default_factory=InfoFields)
+
+    @virtual_field("Info.UpstreamVersion")
+    def upstream_version(self) -> str | None:
+        from .tools.upstream import WheelAssetsConfigSurface
+
+        if self.Info.RootPath is None:
+            return None
+        surface = WheelAssetsConfigSurface(self.Info.RootPath)
+        return None if surface.check_install() else surface.upstream_version()
+
+    @staticmethod
+    def validate_root_path(_script: WhimboxConfig, event: FieldChangeEvent) -> None:
+        from .tools.upstream import APP_EXE_NAME
+
+        path = cast(Path | None, event.value)
+        if path is not None and not (path / APP_EXE_NAME).is_file():
+            raise ValueError(f"所选目录中没有 {APP_EXE_NAME}")
 
     class RunFields(DesktopSessionRunFields):
         HardTimeLimit: Annotated[int, Field(ge=1, le=9999), none_as(1)] = Field(
@@ -381,3 +398,8 @@ class WhimboxConfig(ScriptEntry):
     def UserData(self):
         """供迁入业务使用同一账号集合。"""
         return self.users
+
+
+WhimboxConfig.connect(
+    WhimboxConfig.validate_root_path, phase="runtime", group="Info", field="RootPath"
+)

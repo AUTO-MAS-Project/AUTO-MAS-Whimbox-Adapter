@@ -182,10 +182,22 @@ async def test_public_crud_restore_and_plugin_capabilities(
         from whimbox_adapter.tools.update import installation_access
 
         root = tmp_path_factory.mktemp("whimbox-install")
+        (root / upstream.APP_EXE_NAME).touch()
         other_id = scripts.add(WhimboxConfig, payload={"Info": {"RootPath": str(root)}})
         scripts[sid].Info.RootPath = root
         await scripts.commit()
         await scripts[sid].commit()
+        validation = "/api/plugin/whimbox_adapter/whimbox/validate-install-path"
+        assert (
+            await client.post(
+                validation, json={"scriptId": str(sid), "path": str(root)}
+            )
+        ).json()["code"] == 200
+        invalid = await client.post(
+            validation, json={"scriptId": str(sid), "path": str(root / "missing")}
+        )
+        assert invalid.json()["code"] == 400
+        assert scripts[sid].Info.RootPath == root
         other_user = (
             await client.post("/api/scripts/user/add", json={"scriptId": str(other_id)})
         ).json()

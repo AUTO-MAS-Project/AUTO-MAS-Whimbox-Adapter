@@ -19,24 +19,36 @@
 import uuid
 from pathlib import Path
 
+from auto_mas_core.host.config_types import FolderPath
 from auto_mas_core.host.core import Config
+from pydantic import TypeAdapter
 
 from whimbox_adapter.config import WhimboxConfig as RuntimeWhimboxConfig
 from whimbox_adapter.contracts import WhimboxCatalog
-from whimbox_adapter.tools.upstream import WheelAssetsConfigSurface
+from whimbox_adapter.tools.upstream import APP_EXE_NAME, WheelAssetsConfigSurface
 
 
 class WhimboxInstallError(ValueError):
     """安装不完整，向编辑页透传安装检查提示。"""
 
 
-def _whimbox_script_config(script_id: str) -> RuntimeWhimboxConfig:
+def _whimbox_script_config(script_id: str | uuid.UUID) -> RuntimeWhimboxConfig:
     """Resolve a Whimbox script and reject cross-type IDs before domain access."""
 
-    script_config = Config.ScriptConfig[uuid.UUID(script_id)]
+    script_config = Config.ScriptConfig[uuid.UUID(str(script_id))]
     if not isinstance(script_config, RuntimeWhimboxConfig):
         raise TypeError("托管配置类型错误, 不是奇想盒类型")
     return script_config
+
+
+_FOLDER_PATH = TypeAdapter(FolderPath)
+
+
+def check_install_path(script_id: uuid.UUID, value: str) -> None:
+    _whimbox_script_config(script_id)
+    path = _FOLDER_PATH.validate_python(value)
+    if path is None or not (path / APP_EXE_NAME).is_file():
+        raise WhimboxInstallError(f"所选目录中没有 {APP_EXE_NAME}")
 
 
 def read_task_catalog(script_id: str) -> WhimboxCatalog:
