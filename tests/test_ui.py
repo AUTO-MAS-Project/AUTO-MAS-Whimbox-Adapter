@@ -194,6 +194,13 @@ async def test_panel_javascript_and_catalog_alignment():
     assert catalogs[0] == catalogs[1] == catalogs[2]
 
 
+def test_account_panel_input_drafts():
+    subprocess.run(
+        ["node", str(SOURCE / "tests/account_ui.test.cjs"), str(UI / "account.js")],
+        check=True,
+    )
+
+
 def test_wheel_contains_ui_and_locales(monkeypatch):
     from setuptools.build_meta import build_wheel
 
