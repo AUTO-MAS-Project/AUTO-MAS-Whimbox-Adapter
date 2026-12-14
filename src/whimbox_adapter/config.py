@@ -43,8 +43,6 @@ from auto_mas_core.host.utils import UTC4
 from auto_mas_core.host.utils import constants as _utils_constants
 from pydantic import Field
 
-from .desktop_session import DesktopSessionRunFields
-
 
 # 专项自行生成账号标签，不依赖宿主私有展示函数。
 def _tag_notes(config: Any) -> dict:
@@ -332,7 +330,7 @@ class WhimboxConfig(ScriptEntry):
         if path is not None and not (path / APP_EXE_NAME).is_file():
             raise ValueError(f"所选目录中没有 {APP_EXE_NAME}")
 
-    class RunFields(DesktopSessionRunFields):
+    class RunFields(ConfigGroup):
         HardTimeLimit: Annotated[int, Field(ge=1, le=9999), none_as(1)] = Field(
             default_factory=lambda: 120,
             description="单账号运行总时限（分钟），包含等待和全部重试",

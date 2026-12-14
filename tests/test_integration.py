@@ -46,7 +46,7 @@ async def test_legacy_accounts_survive_save_and_reload(tmp_path, legacy_children
         },
     }
     if legacy_children:
-        payload["data"][sid]["Run"] = {"ExecutionSession": "desktop"}
+        payload["data"][sid]["execution_session"] = {"target": "child_session"}
         script = payload["data"][sid]
         users = script.pop("UserData")
         script["SubConfigsInfo"] = {
@@ -62,8 +62,8 @@ async def test_legacy_accounts_survive_save_and_reload(tmp_path, legacy_children
     io.write_file(path, payload)
     config_manager.register_root(scripts, path)
     await scripts.activate()
-    expected = "desktop" if legacy_children else "main"
-    assert scripts[sid].Run.ExecutionSession == expected
+    expected = "child_session" if legacy_children else "main"
+    assert scripts[sid].execution_session.target == expected
     scripts[sid].Info.Name = "已保存托管"
     await scripts[sid].commit()
     await config_manager.flush()
@@ -76,8 +76,8 @@ async def test_legacy_accounts_survive_save_and_reload(tmp_path, legacy_children
     await restored.activate()
     assert [str(uid) for uid in restored[sid].users.keys()] == [first, second]
     assert restored[sid].users[second].info.name == second
-    assert restored[sid].Run.ExecutionSession == (
-        "desktop" if legacy_children else "main"
+    assert restored[sid].execution_session.target == (
+        "child_session" if legacy_children else "main"
     )
 
 
@@ -130,15 +130,14 @@ async def test_public_crud_restore_and_plugin_capabilities(
                     "scriptId": sid,
                     "data": {
                         "Info": {"Name": "已编辑托管"},
-                        "Run": {"ExecutionSession": "desktop"},
+                        "execution_session": {"target": "child_session"},
                     },
                 },
             )
         ).json()
         assert updated["code"] == 200, updated
         assert scripts[sid].Info.Name == "已编辑托管"
-        # 分身由宿主的全局清单配置。托管编辑器跳过留给旧档迁移的隐藏值。
-        assert scripts[sid].Run.ExecutionSession == "main"
+        assert scripts[sid].execution_session.target == "child_session"
         added = (
             await client.post("/api/scripts/user/add", json={"scriptId": sid})
         ).json()
