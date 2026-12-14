@@ -11,10 +11,6 @@
     margin-bottom: 0;
   }
 
-  .whimbox-account-settings .whimbox-basic-info > .ui-section-card--plain {
-    margin-bottom: 16px;
-  }
-
   .whimbox-account-settings .section-header {
     padding-bottom: 8px;
     border-bottom-width: 2px;
@@ -29,14 +25,6 @@
   .whimbox-account-settings .section-header h3::before {
     height: 24px;
     background: linear-gradient(135deg, var(--ant-color-primary), var(--ant-color-primary-hover));
-  }
-
-  .whimbox-account-settings .basic-info-extra-row .ant-space {
-    column-gap: 6px !important;
-  }
-
-  .whimbox-account-settings .basic-info-extra-row .ant-form-item {
-    margin-bottom: 34px;
   }
 
   .whimbox-account-settings .ant-input-number:not(:hover, :focus-within) .ant-input-number-handler-wrap {

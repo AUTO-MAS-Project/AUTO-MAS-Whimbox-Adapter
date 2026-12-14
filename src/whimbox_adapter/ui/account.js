@@ -1,46 +1,12 @@
 var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
   const BasicInfo = (function () {
     const { vue, antd, blocks } = globalThis.__AUTO_MAS_HOST__
-    const blockProps = blocks?.BasicInfoBlock?.props
-    // 账号标题和只读标签一同加入宿主的基本信息块。
-    const supportsBasicInfo = Array.isArray(blockProps)
-      ? blockProps.includes('heading')
-      : Object.hasOwn(blockProps ?? {}, 'heading')
-    if (!blocks?.DeclarativeGroup) return null
-
     const { computed, defineComponent, h } = vue
-    const scriptHooks = new Set([
-      'IfScriptBeforeTask',
-      'ScriptBeforeTask',
-      'IfScriptAfterTask',
-      'ScriptAfterTask',
-    ])
 
     return defineComponent({
       name: 'WhimboxBasicInfoPanel',
       props: { panel: { type: Object, required: true } },
       setup({ panel }) {
-        const infoPanel = {
-          ...panel,
-          groups: computed(() =>
-            panel.groups.value.map(group => {
-              if (group.name !== 'Info') return group
-              return {
-                ...group,
-                // 宿主在通知前独立渲染脚本钩子，旧版声明式表单无需重复展示。
-                hints: group.hints.filter(hint => {
-                  if (hint.field === 'IfQuickConfig' && panel.values.value.Info?.Base !== 'native') {
-                    return false
-                  }
-                  return !scriptHooks.has(hint.field)
-                }),
-              }
-            })
-          ),
-        }
-        const renderInfo = () => h(blocks.DeclarativeGroup, { panel: infoPanel, groups: ['Info'] })
-        if (!supportsBasicInfo || !blocks.ConfigSourceBlock) return renderInfo
-
         const sourceOptions = computed(() => [
           { value: 'shared', icon: 'database', summary: panel.t('panel.source.accountSummary') },
           { value: 'independent', icon: 'file', summary: panel.t('panel.source.accountSummary') },
@@ -60,7 +26,7 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
               default: () => h(antd.Row, { gutter: 24 }, {
                 default: () => h(antd.Col, { span: 24 }, {
                   default: () => h(blocks.ConfigSourceBlock, {
-                    panel: infoPanel,
+                    panel,
                     baseBinding: { group: 'Info', field: 'Base' },
                     quickConfigBinding: { group: 'Info', field: 'IfQuickConfig' },
                     options: sourceOptions.value,
@@ -347,23 +313,22 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
 
   function useStagedField(panel, group, field, merge = (_, edits) => edits.get(field)) {
     // 本地只保留尚未交给宿主的修改。Task.Options 按键补丁合并，回读后可用最新参数重试。
-    const pending = shallowRef(new Map())
+    const pending = shallowRef(null)
     const retry = ref(false)
     const hostValue = () => panel.values.value[group]?.[field]
-    const value = computed(() => pending.value.size ? merge(hostValue(), pending.value) : hostValue())
+    const value = computed(() => pending.value ? merge(hostValue(), pending.value) : hostValue())
     const blocked = () => panel.locked.value || panel.busy.value
     let attempt
-    let revision = 0
-    let committedRevision = 0
+    let unsaved
 
     function handoff() {
       const edits = pending.value
-      if (!edits.size) return true
+      if (!edits) return true
       if (attempt?.edits === edits) return attempt.result
       if (blocked()) return false
       const result = writeField(panel, group, field, merge(hostValue(), edits), 'draft').then(({ ok }) => {
         if (pending.value === edits) {
-          if (ok) pending.value = new Map()
+          if (ok) pending.value = null
           retry.value = !ok
         }
         return ok
@@ -375,39 +340,39 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
     }
 
     function update(key, nextValue) {
-      revision++
+      unsaved = Symbol()
       pending.value = new Map(pending.value).set(key, nextValue)
       void handoff()
     }
 
     async function commit() {
-      const current = revision
-      if (current === committedRevision) return
+      const current = unsaved
+      if (!current) return
       const handedOff = await handoff()
-      if (current !== revision) return
+      if (current !== unsaved) return
       if (!handedOff || blocked()) {
         retry.value = true
         return
       }
       // 宿主展示的也是草稿，是否需要写盘由宿主与已保存的配置比较。
       const result = await writeField(panel, group, field, hostValue())
-      if (result.ok) committedRevision = Math.max(committedRevision, current)
-      if (current === revision) retry.value = !result.ok
+      if (current === unsaved) {
+        if (result.ok) unsaved = undefined
+        retry.value = !result.ok
+      }
       if (!result.ok) panel.notify('error', result.message || panel.t('panel.account.saveFailed'))
     }
 
-    watch([panel.locked, panel.busy], () => {
-      if (!blocked()) void handoff()
-    })
+    watch([panel.locked, panel.busy], handoff)
 
-    return { pending, retry, value, update, commit }
+    return { hasPending: () => pending.value !== null, retry, value, update, commit }
   }
 
   const channels = [
     ['Enabled', 'enabled'],
     ['IfSendStatistic', 'statistics'],
-    ['IfSendMail', 'mail'],
-    ['IfServerChan', 'serverChan'],
+    ['IfSendMail', 'mail', 'ToAddress'],
+    ['IfServerChan', 'serverChan', 'ServerChanKey'],
   ]
 
   const NotificationSettings = defineComponent({
@@ -424,11 +389,10 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
         if (!result.ok) panel.notify('error', result.message || t('saveFailed'))
       }
 
-      function renderInput(field) {
-        const isMail = field === 'IfSendMail'
-        const target = isMail ? 'ToAddress' : 'ServerChanKey'
+      function renderInput(field, target) {
+        if (!target || !values()[field]) return null
+        const isMail = target === 'ToAddress'
         const input = inputs[target]
-        if (!values()[field]) return null
         return h('div', { class: 'whimbox-notify-channel-config' }, [
           h(antd.FormItem, {
             label: t(isMail ? 'recipient' : 'serverChan'),
@@ -452,7 +416,7 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
 
       return () => h(ui.SectionCard, { variant: 'plain', title: t('notifications') }, {
         default: () => h(antd.Form, { layout: 'vertical', class: 'whimbox-notify-channel-list' }, {
-          default: () => channels.map(([field, label]) =>
+          default: () => channels.map(([field, label, target]) =>
             h('div', { key: field, class: 'whimbox-notify-channel' }, [
               h('div', { class: 'whimbox-notify-channel-header' }, [
                 h('span', { class: 'whimbox-notify-channel-name' }, t(label)),
@@ -463,7 +427,7 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
                   onChange: value => void save(field, value),
                 }),
               ]),
-              field === 'IfSendMail' || field === 'IfServerChan' ? renderInput(field) : null,
+              renderInput(field, target),
             ])
           ),
         }),
@@ -480,9 +444,9 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
         ToAddress: useStagedField(panel, 'Notify', 'ToAddress'),
         ServerChanKey: useStagedField(panel, 'Notify', 'ServerChanKey'),
       }
+      const inputs = [optionDraft, ...Object.values(notificationInputs)]
       panel.registerBeforeLeave?.(() => {
-        const fields = [optionDraft, ...Object.values(notificationInputs)]
-        if (fields.every(field => field.pending.value.size === 0)) return true
+        if (!inputs.some(input => input.hasPending())) return true
         // 宿主会在离页守卫抛错时放行，因此提示失败也必须保留拦截。
         try {
           panel.notify('warning', panel.t('panel.account.unstagedInputs'))

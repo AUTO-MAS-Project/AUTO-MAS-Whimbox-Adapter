@@ -15,16 +15,12 @@ function mountAccount() {
     shallowRef: ref,
     computed: get => ({ get value() { return get() } }),
     defineComponent: declaration => declaration,
-    shallowReactive: value => value,
-    watch(source, callback, options) {
-      const read = Array.isArray(source) ? () => source.map(item => item.value) : source
-      watchers.push(() => callback(read()))
-      if (options?.immediate) callback(read())
-    },
+    watch: (_, callback) => watchers.push(callback),
   }
   const antd = new Proxy({}, { get: (_, name) => name })
+  const blocks = { BasicInfoBlock: 'BasicInfoBlock', ConfigSourceBlock: 'ConfigSourceBlock' }
   const account = runInNewContext(source + '\n__AUTO_MAS_PLUGIN_MODULE__', {
-    __AUTO_MAS_HOST__: { vue, antd, blocks: {}, ui: { SectionCard: 'SectionCard' }, icons: {} },
+    __AUTO_MAS_HOST__: { vue, antd, blocks, ui: { SectionCard: 'SectionCard' }, icons: {} },
   })
   const writes = []
   const persisted = {
@@ -39,7 +35,6 @@ function mountAccount() {
     locked: ref(false),
     busy: ref(false),
     values: ref(structuredClone(persisted)),
-    configRevision: ref(0),
     nativeSessionActive: ref(true),
     fieldErrors: ref({}),
     t: key => key,
@@ -80,46 +75,42 @@ function mountAccount() {
     writes,
     persisted,
     control(type) { return [...nodes(render())].find(node => node.type === type).props },
-    readback() {
-      panel.configRevision.value++
+    setLocked(locked) {
+      panel.locked.value = locked
       for (const update of watchers) update()
     },
     async leave(confirmed) {
-      try {
-        const canLeave = await leaveGuard({ confirm: async () => {
-          if (panel.locked.value || panel.busy.value) throw new Error('read only')
-          return { confirmed }
-        } })
-        if (canLeave === false) return false
-      } catch {
-        // A thrown plugin guard does not prevent host navigation.
+      const confirm = async () => {
+        if (panel.locked.value || panel.busy.value) throw new Error('read only')
+        return { confirmed }
       }
-      return confirmed || JSON.stringify(panel.values.value) === JSON.stringify(persisted)
+      // The host checks its own draft even if a plugin guard throws.
+      const allowed = await Promise.resolve().then(() => leaveGuard({ confirm })).catch(() => true)
+      return allowed !== false && (confirmed || JSON.stringify(panel.values.value) === JSON.stringify(persisted))
     },
   }
 }
 
 test('blocks leaving when the lock prevents staging a task option', async () => {
-  const { panel, control, writes, persisted, leave, readback } = mountAccount()
+  const { panel, control, writes, persisted, leave, setLocked } = mountAccount()
   assert.equal(control('InputNumber').value, 2)
   let releaseDraft
   panel.draftBarrier = new Promise(resolve => { releaseDraft = resolve })
   control('InputNumber')['onUpdate:value'](0)
 
-  panel.locked.value = true
+  setLocked(true)
   releaseDraft()
   assert.equal(control('InputNumber').disabled, true)
   await control('InputNumber').onBlur()
   assert.deepEqual(writes, [])
   persisted.Task.Options = panel.values.value.Task.Options = '{"count":3,"other":false}'
-  readback()
 
   assert.equal(control('InputNumber').value, 0)
   assert.equal(await leave(true), false)
   panel.rejectNotice = true
   assert.equal(await leave(true), false)
   panel.rejectNotice = false
-  panel.locked.value = false
+  setLocked(false)
   await control('InputNumber').onBlur()
   assert.deepEqual(writes, [{ group: 'Task', field: 'Options', value: '{"count":0,"other":false}' }])
   assert.equal(await leave(false), true)

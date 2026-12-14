@@ -1,13 +1,14 @@
 @scope (.mas-plugin-root[data-plugin-id="whimbox_adapter"]) {
-  .whimbox-basic-info > .ui-section-card--plain {
-    margin-bottom: 0;
+  .whimbox-account-settings .whimbox-basic-info > .ui-section-card--plain {
+    margin-bottom: 16px;
   }
 
   .whimbox-basic-info .basic-info-extra-row .ant-form-item {
-    margin-bottom: 24px;
+    margin-bottom: 34px;
   }
 
   .whimbox-basic-info .basic-info-extra-row .ant-space {
     min-height: 40px;
+    column-gap: 6px !important;
   }
 }
