@@ -74,10 +74,10 @@ function mountAccount() {
     panel,
     writes,
     persisted,
-    control(type) { return [...nodes(render())].find(node => node.type === type).props },
+    control(type) { return [...nodes(render())].find(node => node.type === type)?.props },
     setLocked(locked) {
       panel.locked.value = locked
-      for (const update of watchers) update()
+      return Promise.all(watchers.map(update => update()))
     },
     async leave(confirmed) {
       const confirm = async () => {
@@ -110,9 +110,15 @@ test('blocks leaving when the lock prevents staging a task option', async () => 
   panel.rejectNotice = true
   assert.equal(await leave(true), false)
   panel.rejectNotice = false
-  setLocked(false)
+  await setLocked(false)
+  assert.equal(control('InputNumber').value, 0)
+  assert.deepEqual(JSON.parse(panel.values.value.Task.Options), { count: 0, other: false })
+  assert.deepEqual(JSON.parse(persisted.Task.Options), { count: 3, other: false })
+  assert.deepEqual(writes, [])
+  assert.equal(control('Alert')?.message, 'panel.account.retryInput')
   await control('InputNumber').onBlur()
   assert.deepEqual(writes, [{ group: 'Task', field: 'Options', value: '{"count":0,"other":false}' }])
+  assert.equal(control('Alert'), undefined)
   assert.equal(await leave(false), true)
 
   control('InputNumber')['onUpdate:value'](null)

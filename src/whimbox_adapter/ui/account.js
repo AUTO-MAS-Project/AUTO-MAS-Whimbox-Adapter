@@ -329,7 +329,7 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
       const result = writeField(panel, group, field, merge(hostValue(), edits), 'draft').then(({ ok }) => {
         if (pending.value === edits) {
           if (ok) pending.value = null
-          retry.value = !ok
+          else retry.value = true
         }
         return ok
       }).finally(() => {
