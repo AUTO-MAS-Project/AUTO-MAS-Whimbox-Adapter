@@ -116,13 +116,13 @@ async def test_public_crud_restore_and_plugin_capabilities(
         ).json()
         assert created["code"] == 200, created
         sid = created["scriptId"]
-        for elevated, expected in [(False, "admin_required"), (True, None)]:
+        for elevated, expected in [(False, None), (True, None)]:
             monkeypatch.setattr("app.utils.IS_ELEVATED", elevated)
             details = (
                 await client.post("/api/scripts/get", json={"scriptId": sid})
             ).json()
             assert details["index"][0]["desktopSessionReason"] == expected
-            assert details["index"][0]["desktopSessionSupported"] is elevated
+            assert details["index"][0]["desktopSessionSupported"] is True
         updated = (
             await client.post(
                 "/api/scripts/update",

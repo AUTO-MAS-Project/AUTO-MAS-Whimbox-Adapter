@@ -23,9 +23,7 @@ class Plugin(ScriptAdapterPlugin):
         expander_class=WhimboxManager,
         supported_modes=(TaskMode.AUTO_PROXY, TaskMode.SCRIPT_CONFIG),
         prefetch_check=check_prefetch,
-        execution_session_check=lambda config, context: (
-            None if context.elevated else "admin_required"
-        ),
+        execution_session_check=lambda _config, _context: None,
         activity_game="infinitynikki",
         restore_pools=tuple(RESTORE_POOLS),
     )
