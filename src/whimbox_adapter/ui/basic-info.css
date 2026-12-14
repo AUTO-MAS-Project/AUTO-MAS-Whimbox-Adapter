@@ -1,13 +1,13 @@
-.whimbox-basic-info {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
+@scope (.mas-plugin-root[data-plugin-id="whimbox_adapter"]) {
+  .whimbox-basic-info > .ui-section-card--plain {
+    margin-bottom: 0;
+  }
 
-.whimbox-basic-info > :first-child {
-  margin-block-end: 0;
-}
+  .whimbox-basic-info .basic-info-extra-row .ant-form-item {
+    margin-bottom: 24px;
+  }
 
-.whimbox-basic-info-source > .plugin-form > .section-list > .ui-section-card > .section-header {
-  display: none;
+  .whimbox-basic-info .basic-info-extra-row .ant-space {
+    min-height: 40px;
+  }
 }

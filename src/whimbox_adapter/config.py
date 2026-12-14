@@ -111,8 +111,8 @@ class WhimboxUserConfig(UserEntry):
     ui_blocks = (
         HostBlock("config_restore"),
         DeclarativeBlock(("action",)),
-        PluginBlock("basic-info", fallback_groups=("Info", "OneDragon")),
-        PluginBlock("tasks", fallback_groups=("Task",)),
+        PluginBlock("basic-info", fallback_groups=("Info",)),
+        PluginBlock("tasks", fallback_groups=("OneDragon", "Task")),
         DeclarativeBlock(("Notify",)),
         HostBlock("webhooks"),
     )

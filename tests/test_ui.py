@@ -114,12 +114,12 @@ async def test_blocks_catalog_and_mounted_assets(monkeypatch, tmp_path_factory):
         DeclarativeBlockOut(groups=["action"]),
         PluginBlockOut(
             pageId="basic-info",
-            fallbackGroups=["Info", "OneDragon"],
+            fallbackGroups=["Info"],
             mount=frontend.surface_mount(name=NAME, page="basic-info"),
         ),
         PluginBlockOut(
             pageId="tasks",
-            fallbackGroups=["Task"],
+            fallbackGroups=["OneDragon", "Task"],
             mount=frontend.surface_mount(name=NAME, page="tasks"),
         ),
         DeclarativeBlockOut(groups=["Notify"]),

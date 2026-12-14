@@ -1,5 +1,5 @@
 var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
-  const { vue, blocks } = globalThis.__AUTO_MAS_HOST__
+  const { vue, antd, blocks } = globalThis.__AUTO_MAS_HOST__
   const blockProps = blocks?.BasicInfoBlock?.props
   // 账号标题和只读标签一同加入宿主的基本信息块。
   const supportsBasicInfo = Array.isArray(blockProps)
@@ -8,7 +8,6 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
   if (!blocks?.DeclarativeGroup) return null
 
   const { computed, defineComponent, h } = vue
-  const sourceFields = new Set(['Base', 'IfQuickConfig'])
   const scriptHooks = new Set([
     'IfScriptBeforeTask',
     'ScriptBeforeTask',
@@ -34,29 +33,46 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
                 if (hint.field === 'IfQuickConfig' && panel.values.value.Info?.Base !== 'native') {
                   return false
                 }
-                return supportsBasicInfo ? sourceFields.has(hint.field) : !scriptHooks.has(hint.field)
+                return !scriptHooks.has(hint.field)
               }),
             }
           })
         ),
       }
-      const renderGroups = groups => h(blocks.DeclarativeGroup, { panel: draftPanel, groups })
-      if (!supportsBasicInfo) return () => renderGroups(['Info', 'OneDragon'])
+      const renderInfo = () => h(blocks.DeclarativeGroup, { panel: draftPanel, groups: ['Info'] })
+      if (!supportsBasicInfo || !blocks.ConfigSourceBlock) return renderInfo
+
+      const sourceOptions = computed(() => [
+        { value: 'shared', icon: 'database', summary: panel.t('panel.source.accountSummary') },
+        { value: 'independent', icon: 'file', summary: panel.t('panel.source.accountSummary') },
+        { value: 'native', icon: 'setting' },
+      ].map(option => ({
+        ...option,
+        title: panel.t(`Info.Base.options.${option.value}`),
+        description: panel.t(`panel.source.${option.value}`),
+      })))
       const extraFields = computed(() => [
-        { field: 'Tag', type: 'tag', hint: panel.t('Info.Tag.tip'), grid: { md: 8 } },
+        { field: 'Tag', type: 'tag', hint: panel.t('Info.Tag.tip'), grid: { xs: 8, md: 8 } },
       ])
 
       return () =>
         h('div', { class: 'whimbox-basic-info' }, [
-          h(
-            blocks.BasicInfoBlock,
-            { panel, extraFields: extraFields.value },
-            {
-              default: () =>
-                h('div', { class: 'whimbox-basic-info-source' }, [renderGroups(['Info'])]),
-            }
-          ),
-          renderGroups(['OneDragon']),
+          h(blocks.BasicInfoBlock, { panel, extraFields: extraFields.value }, {
+            default: () => h(antd.Row, { gutter: 24 }, {
+              default: () => h(antd.Col, { span: 24 }, {
+                default: () => h(blocks.ConfigSourceBlock, {
+                  panel: draftPanel,
+                  baseBinding: { group: 'Info', field: 'Base' },
+                  quickConfigBinding: { group: 'Info', field: 'IfQuickConfig' },
+                  options: sourceOptions.value,
+                  alertMessage: panel.t('Info.Base.tip'),
+                  showActions: false,
+                  showQuickConfig: panel.values.value.Info?.Base === 'native',
+                  embedded: true,
+                }),
+              }),
+            }),
+          }),
         ])
     },
   })
