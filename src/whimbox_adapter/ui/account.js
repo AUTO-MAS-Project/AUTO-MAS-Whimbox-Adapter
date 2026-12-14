@@ -79,16 +79,7 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
 
   const Tasks = (function () {
     const { vue, antd, ui, icons, controls } = globalThis.__AUTO_MAS_HOST__
-    const { defineComponent, h, ref, shallowReactive, computed } = vue
-
-    function parseJson(raw, fallback) {
-      if (typeof raw !== 'string') return fallback
-      try {
-        return JSON.parse(raw) ?? fallback
-      } catch {
-        return fallback
-      }
-    }
+    const { defineComponent, h, ref, computed } = vue
 
     function groupOptions(options) {
       // 与 beta.1 一样，同前缀的参数排在一起，显示分组不改变配置键。
@@ -104,60 +95,70 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
 
     return defineComponent({
       name: 'WhimboxTasksPanel',
-      props: { panel: { type: Object, required: true }, drafts: { type: Object, required: true } },
-      setup({ panel, drafts }) {
+      props: { panel: { type: Object, required: true }, optionDraft: { type: Object, required: true } },
+      setup({ panel, optionDraft }) {
         const t = panel.t
-        const pending = shallowReactive({ Tasks: null, Options: null })
+        const pendingTasks = ref(null)
+        const blankOption = ref(null)
         const failure = ref(undefined)
 
         const disabled = computed(() =>
-          panel.locked.value || panel.busy.value || pending.Tasks !== null || pending.Options !== null
+          panel.locked.value || panel.busy.value || pendingTasks.value !== null
         )
         const taskValues = computed(() => panel.values.value.Task || {})
         const catalog = computed(() => parseJson(taskValues.value.Catalog, null))
         const overrides = computed(() => ({
-          Tasks: pending.Tasks ?? parseJson(taskValues.value.Tasks, {}),
-          Options: pending.Options ?? parseJson(taskValues.value.Options, {}),
+          Tasks: pendingTasks.value ?? parseJson(taskValues.value.Tasks, {}),
+          Options: parseJson(optionDraft.value.value, {}),
         }))
         const runAll = computed(() => panel.values.value.OneDragon?.IfRunAllAccounts === true)
 
         async function saveField(group, field, value) {
-          if (panel.locked.value) return false
-          try {
-            const result = await panel.saveConfig([{ group, field, value }], 'commit')
-            failure.value = result.ok ? undefined : result.message
-            return result.ok
-          } catch (error) {
-            failure.value = error.message
-            return false
-          }
+          if (panel.locked.value) return
+          const result = await writeField(panel, group, field, value)
+          failure.value = result.ok ? undefined : result.message || t('panel.tasks.saveFailed')
         }
 
-        async function saveOverride(field, key, value) {
-          if (disabled.value) return false
-          const next = { ...overrides.value[field], [key]: value }
-          if (value === null) delete next[key]
-          // 回读完成后才能基于最新的覆盖项继续编辑。
-          pending[field] = next
+        async function saveStep(key, value) {
+          if (disabled.value) return
+          const next = { ...overrides.value.Tasks, [key]: value }
+          pendingTasks.value = next
           try {
-            return await saveField('Task', field, JSON.stringify(next))
+            await saveField('Task', 'Tasks', JSON.stringify(next))
           } finally {
-            pending[field] = null
+            pendingTasks.value = null
           }
         }
 
         function renderOptionControl(option) {
           const effective = overrides.value.Options[option.key] ?? option.default
-          const save = value => saveOverride('Options', option.key, value)
+          const empty = value => value === '' || value == null
+          const update = value => optionDraft.update(option.key, empty(value) ? null : value)
+          const save = value => {
+            update(value)
+            return optionDraft.commit()
+          }
           const common = { disabled: disabled.value }
+          const display = blankOption.value === option.key ? null : effective
+          const input = {
+            'onUpdate:value': value => {
+              blankOption.value = empty(value) ? option.key : null
+              update(value)
+            },
+            onBlur: () => {
+              if (blankOption.value === option.key) blankOption.value = null
+              return optionDraft.commit()
+            },
+            onPressEnter: event => event.target.blur(),
+          }
           if (option.field_type === 'bool') {
             return h(antd.Switch, { ...common, checked: effective === true, 'aria-label': option.display, onChange: save })
           }
           if (option.field_type === 'int') {
             return h(antd.InputNumber, {
               ...common,
-              ...drafts.bind(`Task.Options.${option.key}`, effective ?? null, value =>
-                save(value === '' ? null : value ?? null)),
+              ...input,
+              value: display ?? null,
               class: 'whimbox-full-width',
             })
           }
@@ -191,8 +192,8 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
           }
           return h(antd.Input, {
             ...common,
-            ...drafts.bind(`Task.Options.${option.key}`, effective ?? '', value =>
-              save(value === '' ? null : value)),
+            ...input,
+            value: display ?? '',
             class: 'whimbox-task-input',
             size: 'large',
             placeholder: t('panel.tasks.text'),
@@ -202,7 +203,6 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
         function renderOption(option) {
           return h(antd.FormItem, {
             key: option.key,
-            help: drafts.help(`Task.Options.${option.key}`),
             class: ['whimbox-option-tile', `whimbox-option-tile--${option.field_type}`],
           }, {
             label: () => h('span', { class: 'whimbox-option-label', title: option.display }, option.display),
@@ -263,7 +263,7 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
                   const checked = overrides.value.Tasks[step.key] ?? true
                   const number = h('span', { class: 'whimbox-step-index' }, String(index + 1))
                   return h('li', { key: step.key, class: ['whimbox-step-row', { 'is-off': !checked }] },
-                    renderTaskRow(step.display, checked, value => saveOverride('Tasks', step.key, value), [number]))
+                    renderTaskRow(step.display, checked, value => saveStep(step.key, value), [number]))
                 })) : empty('panel.tasks.stepsEmpty'),
               ]),
               h(antd.TypographyText, { type: 'secondary', class: 'whimbox-task-hint' }, {
@@ -285,6 +285,7 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
                   ))
                 : empty('panel.tasks.optionsEmpty'),
             ]),
+            optionDraft.retry.value ? alert('warning', t('panel.account.retryInput')) : null,
             fieldError('Task', 'Options'),
           ] : [], cat ? tag(options.length) : null)
         }
@@ -316,56 +317,90 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
   })()
 
   const { vue, antd, ui, blocks } = globalThis.__AUTO_MAS_HOST__
-  const { defineComponent, h, shallowReactive } = vue
+  const { computed, defineComponent, h, ref, shallowRef, watch } = vue
 
-  function useInputDrafts(panel) {
-    const edits = shallowReactive(new Map())
-    const saving = new Set()
+  function parseJson(raw, fallback) {
+    if (typeof raw !== 'string') return fallback
+    try {
+      return JSON.parse(raw) ?? fallback
+    } catch {
+      return fallback
+    }
+  }
 
-    panel.registerBeforeLeave?.(async ({ confirm }) => {
-      if (edits.size === 0) return true
-      const { confirmed } = await confirm({
-        message: panel.t('panel.account.discardInputs'),
-        confirmText: panel.t('panel.account.discardChanges'),
-        danger: true,
+  function mergeOptions(raw, edits) {
+    const options = new Map(Object.entries(parseJson(raw, {})))
+    for (const [key, value] of edits) {
+      if (value === null) options.delete(key)
+      else options.set(key, value)
+    }
+    return JSON.stringify(Object.fromEntries(options))
+  }
+
+  async function writeField(panel, group, field, value, phase = 'commit') {
+    try {
+      return await panel.saveConfig([{ group, field, value }], phase)
+    } catch (error) {
+      return { ok: false, message: error.message }
+    }
+  }
+
+  function useStagedField(panel, group, field, merge = (_, edits) => edits.get(field)) {
+    // 本地只保留尚未交给宿主的修改。Task.Options 按键补丁合并，回读后可用最新参数重试。
+    const pending = shallowRef(new Map())
+    const retry = ref(false)
+    const hostValue = () => panel.values.value[group]?.[field]
+    const value = computed(() => pending.value.size ? merge(hostValue(), pending.value) : hostValue())
+    const blocked = () => panel.locked.value || panel.busy.value
+    let attempt
+    let revision = 0
+    let committedRevision = 0
+
+    function handoff() {
+      const edits = pending.value
+      if (!edits.size) return true
+      if (attempt?.edits === edits) return attempt.result
+      if (blocked()) return false
+      const result = writeField(panel, group, field, merge(hostValue(), edits), 'draft').then(({ ok }) => {
+        if (pending.value === edits) {
+          if (ok) pending.value = new Map()
+          retry.value = !ok
+        }
+        return ok
+      }).finally(() => {
+        if (attempt?.edits === edits) attempt = undefined
       })
-      return confirmed
+      attempt = { edits, result }
+      return result
+    }
+
+    function update(key, nextValue) {
+      revision++
+      pending.value = new Map(pending.value).set(key, nextValue)
+      void handoff()
+    }
+
+    async function commit() {
+      const current = revision
+      if (current === committedRevision) return
+      const handedOff = await handoff()
+      if (current !== revision) return
+      if (!handedOff || blocked()) {
+        retry.value = true
+        return
+      }
+      // 宿主展示的也是草稿，是否需要写盘由宿主与已保存的配置比较。
+      const result = await writeField(panel, group, field, hostValue())
+      if (result.ok) committedRevision = Math.max(committedRevision, current)
+      if (current === revision) retry.value = !result.ok
+      if (!result.ok) panel.notify('error', result.message || panel.t('panel.account.saveFailed'))
+    }
+
+    watch([panel.locked, panel.busy], () => {
+      if (!blocked()) void handoff()
     })
 
-    return {
-      help(key) {
-        if (edits.get(key)?.retry) return panel.t('panel.account.retryInput')
-      },
-      bind(key, saved, commit) {
-        const edit = edits.get(key)
-        return {
-          value: edit ? edit.value : saved,
-          'onUpdate:value': value => {
-            if (value === saved && !saving.has(key)) edits.delete(key)
-            else edits.set(key, { value })
-          },
-          async onBlur() {
-            const current = edits.get(key)
-            if (!current || saving.has(key)) return
-            if (current.value === saved) {
-              edits.delete(key)
-              return
-            }
-            saving.add(key)
-            try {
-              const accepted = await commit(current.value)
-              // 回读和保存失败都不能覆盖输入，较新的编辑也不能被较早的保存清掉。
-              if (edits.get(key) !== current) return
-              if (accepted) edits.delete(key)
-              else edits.set(key, { ...current, retry: true })
-            } finally {
-              saving.delete(key)
-            }
-          },
-          onPressEnter: event => event.target.blur(),
-        }
-      },
-    }
+    return { pending, retry, value, update, commit }
   }
 
   const channels = [
@@ -377,34 +412,33 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
 
   const NotificationSettings = defineComponent({
     name: 'WhimboxNotificationSettings',
-    props: { panel: { type: Object, required: true }, drafts: { type: Object, required: true } },
-    setup({ panel, drafts }) {
+    props: { panel: { type: Object, required: true }, inputs: { type: Object, required: true } },
+    setup({ panel, inputs }) {
       const t = key => panel.t(`panel.account.${key}`)
       const values = () => panel.values.value.Notify || {}
       const disabled = () => panel.locked.value || panel.busy.value
 
       async function save(field, value) {
-        if (disabled()) return false
-        try {
-          const result = await panel.saveConfig([{ group: 'Notify', field, value }], 'commit')
-          if (!result.ok) panel.notify('error', result.message || t('saveFailed'))
-          return result.ok
-        } catch (error) {
-          panel.notify('error', error.message || t('saveFailed'))
-          return false
-        }
+        if (disabled()) return
+        const result = await writeField(panel, 'Notify', field, value)
+        if (!result.ok) panel.notify('error', result.message || t('saveFailed'))
       }
 
       function renderInput(field) {
         const isMail = field === 'IfSendMail'
         const target = isMail ? 'ToAddress' : 'ServerChanKey'
-        const key = `Notify.${target}`
+        const input = inputs[target]
         if (!values()[field]) return null
         return h('div', { class: 'whimbox-notify-channel-config' }, [
-          h(antd.FormItem, { label: t(isMail ? 'recipient' : 'serverChan'), help: drafts.help(key) }, {
+          h(antd.FormItem, {
+            label: t(isMail ? 'recipient' : 'serverChan'),
+            help: input.retry.value ? t('retryInput') : undefined,
+          }, {
             default: () => h(isMail ? antd.Input : antd.InputPassword, {
-              ...drafts.bind(key, values()[target] ?? '', value =>
-                values().Enabled && values()[field] && save(target, value)),
+              value: input.value.value ?? '',
+              'onUpdate:value': value => input.update(target, value),
+              onBlur: () => values().Enabled && values()[field] && input.commit(),
+              onPressEnter: event => event.target.blur(),
               type: isMail ? 'email' : undefined,
               inputmode: isMail ? 'email' : undefined,
               autocomplete: isMail ? 'email' : 'off',
@@ -441,7 +475,22 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
     name: 'WhimboxAccountSettings',
     props: { panel: { type: Object, required: true } },
     setup({ panel }) {
-      const drafts = useInputDrafts(panel)
+      const optionDraft = useStagedField(panel, 'Task', 'Options', mergeOptions)
+      const notificationInputs = {
+        ToAddress: useStagedField(panel, 'Notify', 'ToAddress'),
+        ServerChanKey: useStagedField(panel, 'Notify', 'ServerChanKey'),
+      }
+      panel.registerBeforeLeave?.(() => {
+        const fields = [optionDraft, ...Object.values(notificationInputs)]
+        if (fields.every(field => field.pending.value.size === 0)) return true
+        // 宿主会在离页守卫抛错时放行，因此提示失败也必须保留拦截。
+        try {
+          panel.notify('warning', panel.t('panel.account.unstagedInputs'))
+        } catch (error) {
+          console.warn(error)
+        }
+        return false
+      })
       return () =>
         h('div', { class: 'whimbox-account-settings' }, [
           !panel.nativeSessionActive.value
@@ -452,9 +501,9 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
               }, { default: () => panel.t('panel.account.openNative') })
             : null,
           h(BasicInfo, { panel }),
-          h(Tasks, { panel, drafts }),
+          h(Tasks, { panel, optionDraft }),
           h(blocks.ScriptHooksBlock, { panel }),
-          h(NotificationSettings, { panel, drafts }),
+          h(NotificationSettings, { panel, inputs: notificationInputs }),
         ])
     },
   })
