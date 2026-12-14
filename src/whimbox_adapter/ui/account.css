@@ -1,0 +1,96 @@
+@scope (.mas-plugin-root[data-plugin-id="whimbox_adapter"]) {
+  .whimbox-account-settings > .ant-btn {
+    margin-bottom: 16px;
+  }
+
+  .whimbox-account-settings .ui-section-card--plain {
+    margin-bottom: 32px;
+  }
+
+  .whimbox-account-settings > .ui-section-card--plain:last-child {
+    margin-bottom: 0;
+  }
+
+  .whimbox-account-settings .whimbox-basic-info > .ui-section-card--plain {
+    margin-bottom: 16px;
+  }
+
+  .whimbox-account-settings .section-header {
+    padding-bottom: 8px;
+    border-bottom-width: 2px;
+  }
+
+  .whimbox-account-settings .section-header h3 {
+    gap: 12px;
+    font-size: 20px;
+    line-height: inherit;
+  }
+
+  .whimbox-account-settings .section-header h3::before {
+    height: 24px;
+    background: linear-gradient(135deg, var(--ant-color-primary), var(--ant-color-primary-hover));
+  }
+
+  .whimbox-account-settings .basic-info-extra-row .ant-space {
+    column-gap: 6px !important;
+  }
+
+  .whimbox-account-settings .basic-info-extra-row .ant-form-item {
+    margin-bottom: 34px;
+  }
+
+  .whimbox-account-settings .ant-input-number:not(:hover, :focus-within) .ant-input-number-handler-wrap {
+    opacity: 0;
+  }
+
+  .whimbox-account-settings .hook-row {
+    display: grid;
+    grid-template-columns: calc((100% + 24px) / 6 - 24px) minmax(0, 1fr);
+    gap: 24px;
+  }
+
+  .whimbox-account-settings .hook-row > .ant-switch {
+    justify-self: start;
+  }
+
+  .whimbox-account-settings .user-script-hooks .ant-form-item:last-child {
+    margin-bottom: 24px;
+  }
+
+  .whimbox-notify-channel-list {
+    padding: 4px 16px;
+    border: 1px solid var(--ant-color-border-secondary);
+    border-radius: 8px;
+    background: var(--ant-color-bg-container);
+  }
+
+  .whimbox-notify-channel {
+    padding: 12px 0;
+    border-bottom: 1px solid var(--ant-color-border-secondary);
+  }
+
+  .whimbox-notify-channel:last-child {
+    border-bottom: 0;
+  }
+
+  .whimbox-notify-channel-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+
+  .whimbox-notify-channel-name {
+    color: var(--ant-color-text);
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  .whimbox-notify-channel-config {
+    padding-top: 12px;
+  }
+
+  .whimbox-notify-channel-config .ant-form-item {
+    margin-bottom: 0;
+  }
+}

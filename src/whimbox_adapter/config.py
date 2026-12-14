@@ -10,9 +10,6 @@ from pathlib import Path
 from typing import Annotated, Any, Literal, cast
 
 from auto_mas_core import (
-    DeclarativeBlock,
-    HostBlock,
-    PluginBlock,
     ScriptEntry,
     UiVisibility,
     UserEntry,
@@ -110,14 +107,7 @@ class WhimboxUserConfig(UserEntry):
     def _edit_native_visibility(self) -> UiVisibility:
         return self.native_config_visibility()
 
-    ui_blocks = (
-        HostBlock("config_restore"),
-        DeclarativeBlock(("action",)),
-        PluginBlock("basic-info", fallback_groups=("Info",)),
-        PluginBlock("tasks", fallback_groups=("OneDragon", "Task")),
-        DeclarativeBlock(("Notify",)),
-        HostBlock("webhooks"),
-    )
+    ui_auto_save = True
 
     class DataFields(ConfigGroup):
         LastProxyDate: Annotated[
