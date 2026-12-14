@@ -15,6 +15,7 @@ from app.config.errors import ConfigAggregateError
 from app.core import Config, Plugin
 from app.core.i18n import I18nManager
 from app.models.config import PluginRecord, PluginRegistryCollection
+from app.models.schema import DeclarativeBlockOut, HostBlockOut, PluginBlockOut
 from app.plugin.calls import CallGate
 from app.plugin.frontend import MountedFrontend
 from app.plugin.http import HttpRegistry
@@ -62,14 +63,16 @@ async def test_blocks_catalog_and_mounted_assets(monkeypatch, tmp_path_factory):
     monkeypatch.setattr(Plugin, "script_types", {record.uid: Adapter.decl})
     gate = CallGate()
     monkeypatch.setitem(Plugin._calls, record.uid, gate)
-    frontend = MountedFrontend.load(PACKAGE, NAME, "Whimbox", None, gate)
+    frontend = MountedFrontend.load(
+        PACKAGE, NAME, "Whimbox", None, gate, block_pages={"basic-info", "tasks"}
+    )
     assert frontend is not None
     assert not frontend.diagnostics
 
-    page_info = frontend.pages["account"]["web"]
+    page_info = frontend.pages["tasks"]["web"]
     assert page_info.panelApi == 2
-    assert page_info.entry == "account.js"
-    assert page_info.styles == ["basic-info.css", "tasks.css", "account.css"]
+    assert page_info.entry == "tasks.js"
+    assert page_info.styles == ["tasks.css"]
 
     monkeypatch.setattr(Plugin, "http", HttpRegistry())
     mount = Plugin.http.mount(NAME, [], frontend=frontend)
@@ -80,17 +83,16 @@ async def test_blocks_catalog_and_mounted_assets(monkeypatch, tmp_path_factory):
         transport=ASGITransport(app=app), base_url="http://test"
     ) as client:
         assets = f"{mount.prefix}/ui/{frontend.revision}"
-        for page in frontend.pages.values():
-            js_resp = await client.get(f"{assets}/{page['web'].entry}")
+        for page in ("basic-info", "tasks", "script"):
+            js_resp = await client.get(f"{assets}/{page}.js")
             assert js_resp.status_code == 200
             assert js_resp.headers["Content-Type"].startswith("text/javascript")
             assert "__AUTO_MAS_PLUGIN_MODULE__" in js_resp.text
             assert "__AUTO_MAS_HOST__" in js_resp.text
 
-            for style in page["web"].styles:
-                css_resp = await client.get(f"{assets}/{style}")
-                assert css_resp.status_code == 200
-                assert css_resp.headers["Content-Type"].startswith("text/css")
+            css_resp = await client.get(f"{assets}/{page}.css")
+            assert css_resp.status_code == 200
+            assert css_resp.headers["Content-Type"].startswith("text/css")
 
         assert (await client.get(f"{assets}/tasks.html")).status_code == 404
 
@@ -108,10 +110,23 @@ async def test_blocks_catalog_and_mounted_assets(monkeypatch, tmp_path_factory):
     user_id = str(user_uid)
     _, documents = await Config.get_user(script_id, user_id)
     ui = config_editor_context(user)
-    assert ui.blocks is None and ui.autoSave
-    assert ui.frontendSurfaces["user"] == frontend.surface_mount(
-        name=NAME, page="account"
-    )
+    assert ui.autoSave
+    assert ui.blocks == [
+        HostBlockOut(name="config_restore"),
+        DeclarativeBlockOut(groups=["action"]),
+        PluginBlockOut(
+            pageId="basic-info",
+            fallbackGroups=["Info"],
+            mount=frontend.surface_mount(name=NAME, page="basic-info"),
+        ),
+        PluginBlockOut(
+            pageId="tasks",
+            fallbackGroups=["OneDragon", "Task"],
+            mount=frontend.surface_mount(name=NAME, page="tasks"),
+        ),
+        DeclarativeBlockOut(groups=["Notify"]),
+        HostBlockOut(name="webhooks"),
+    ]
     assert [(pool.key, pool.kind) for pool in ui.backupTargets] == [
         ("mas", "user"),
         ("native", "script"),
@@ -194,9 +209,9 @@ async def test_panel_javascript_and_catalog_alignment():
     assert catalogs[0] == catalogs[1] == catalogs[2]
 
 
-def test_account_panel_input_drafts():
+def test_task_panel_option_drafts():
     subprocess.run(
-        ["node", str(SOURCE / "tests/account_ui.test.cjs"), str(UI / "account.js")],
+        ["node", str(SOURCE / "tests/task_ui.test.cjs"), str(UI / "tasks.js")],
         check=True,
     )
 
@@ -224,12 +239,10 @@ def test_wheel_contains_ui_and_locales(monkeypatch):
             names = set(archive.namelist())
             required = {
                 f"{NAME}/ui/manifest.json",
-                f"{NAME}/ui/account.js",
-                f"{NAME}/ui/account.css",
+                f"{NAME}/ui/basic-info.js",
                 f"{NAME}/ui/basic-info.css",
+                f"{NAME}/ui/tasks.js",
                 f"{NAME}/ui/tasks.css",
-                f"{NAME}/ui/script.js",
-                f"{NAME}/ui/script.css",
                 *(f"{NAME}/i18n/{locale}.json" for locale in LOCALES),
             }
             assert required <= names

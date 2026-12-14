@@ -5,7 +5,7 @@ const { runInNewContext } = require('node:vm')
 
 const source = readFileSync(process.argv[2], 'utf8')
 
-function mountAccount() {
+function mountTasks() {
   const h = (type, props, children) => ({ type, props, children })
   const ref = value => ({ value })
   const watchers = []
@@ -15,27 +15,28 @@ function mountAccount() {
     shallowRef: ref,
     computed: get => ({ get value() { return get() } }),
     defineComponent: declaration => declaration,
-    watch: (_, callback) => watchers.push(callback),
+    watch: (source, callback) => watchers.push(() => callback(source.value)),
   }
   const antd = new Proxy({}, { get: (_, name) => name })
-  const blocks = { BasicInfoBlock: 'BasicInfoBlock', ConfigSourceBlock: 'ConfigSourceBlock' }
-  const account = runInNewContext(source + '\n__AUTO_MAS_PLUGIN_MODULE__', {
-    __AUTO_MAS_HOST__: { vue, antd, blocks, ui: { SectionCard: 'SectionCard' }, icons: {} },
+  const tasks = runInNewContext(source + '\n__AUTO_MAS_PLUGIN_MODULE__', {
+    __AUTO_MAS_HOST__: { vue, antd, blocks: {}, ui: {}, controls: {} },
   })
   const writes = []
   const persisted = {
     Task: {
       Options: '{"count":2,"other":true}',
-      Catalog: '{"options":[{"key":"count","field_type":"int","default":1}]}',
+      Catalog: JSON.stringify({ options: [
+        { key: 'count', field_type: 'int', default: 1 },
+        { key: 'other', field_type: 'bool', default: true },
+        { key: 'target', field_type: 'select', default: 'a', options: ['a', 'b'] },
+      ] }),
     },
-    Notify: { Enabled: true, IfSendMail: true, ToAddress: 'old@example.invalid' },
   }
   let leaveGuard
   const panel = {
     locked: ref(false),
     busy: ref(false),
     values: ref(structuredClone(persisted)),
-    nativeSessionActive: ref(true),
     fieldErrors: ref({}),
     t: key => key,
     notify() { if (this.rejectNotice) throw new Error('notification unavailable') },
@@ -53,17 +54,11 @@ function mountAccount() {
       return { ok: true }
     },
   }
-  const render = account.setup({ panel })
-  const children = new Map()
+  const render = tasks.setup({ panel })
   function* nodes(node) {
     if (!node) return
     if (Array.isArray(node)) {
       for (const child of node) yield* nodes(child)
-      return
-    }
-    if (node.type?.setup) {
-      if (!children.has(node.type)) children.set(node.type, node.type.setup(node.props))
-      yield* nodes(children.get(node.type)())
       return
     }
     yield node
@@ -91,8 +86,8 @@ function mountAccount() {
   }
 }
 
-test('blocks leaving when the lock prevents staging a task option', async () => {
-  const { panel, control, writes, persisted, leave, setLocked } = mountAccount()
+test('preserves and merges an unaccepted option when the configuration lock changes', async () => {
+  const { panel, control, writes, persisted, leave, setLocked } = mountTasks()
   assert.equal(control('InputNumber').value, 2)
   let releaseDraft
   panel.draftBarrier = new Promise(resolve => { releaseDraft = resolve })
@@ -115,7 +110,8 @@ test('blocks leaving when the lock prevents staging a task option', async () => 
   assert.deepEqual(JSON.parse(panel.values.value.Task.Options), { count: 0, other: false })
   assert.deepEqual(JSON.parse(persisted.Task.Options), { count: 3, other: false })
   assert.deepEqual(writes, [])
-  assert.equal(control('Alert')?.message, 'panel.account.retryInput')
+  assert.equal(control('Alert'), undefined)
+  assert.equal(await leave(false), false)
   await control('InputNumber').onBlur()
   assert.deepEqual(writes, [{ group: 'Task', field: 'Options', value: '{"count":0,"other":false}' }])
   assert.equal(control('Alert'), undefined)
@@ -128,20 +124,24 @@ test('blocks leaving when the lock prevents staging a task option', async () => 
   assert.equal(control('InputNumber').value, 1)
 })
 
-test('retries a recipient commit that the host staged but did not persist', async () => {
-  const { panel, control, writes, persisted, leave } = mountAccount()
-  control('Input')['onUpdate:value']('new@example.invalid')
-  assert.deepEqual(writes, [])
-  panel.rejectWrite = true
-  await control('Input').onBlur()
-  assert.equal(panel.values.value.Notify.ToAddress, 'new@example.invalid')
-  assert.equal(persisted.Notify.ToAddress, 'old@example.invalid')
-  assert.equal(await leave(false), false)
-  assert.equal(await leave(true), true)
+for (const [type, key, prop, value] of [
+  ['Switch', 'other', 'checked', false],
+  ['Select', 'target', 'value', 'b'],
+]) {
+  test('leaves a failed ' + type + ' edit in the host draft for the host Save action', async () => {
+    const { panel, control, writes, persisted, leave } = mountTasks()
+    panel.rejectWrite = true
+    await control(type).onChange(value)
+    assert.equal(control(type)[prop], value)
+    assert.notEqual(JSON.parse(persisted.Task.Options)[key], value)
+    assert.equal(await leave(false), false)
 
-  panel.rejectWrite = false
-  await control('Input').onBlur()
-  assert.equal(writes.length, 2)
-  assert.equal(persisted.Notify.ToAddress, 'new@example.invalid')
-  assert.equal(await leave(false), true)
-})
+    panel.rejectWrite = false
+    const draft = panel.values.value.Task.Options
+    await panel.saveConfig([{ group: 'Task', field: 'Options', value: draft }], 'commit')
+    assert.equal(JSON.parse(persisted.Task.Options)[key], value)
+    assert.equal(writes.length, 2)
+    assert.deepEqual(writes[0], writes[1])
+    assert.equal(await leave(false), true)
+  })
+}

@@ -1,11 +1,18 @@
 {
   "manifestVersion": 1,
   "pages": {
-    "account": {
+    "basic-info": {
       "web": {
-        "entry": "account.js",
+        "entry": "basic-info.js",
         "panelApi": 2,
-        "styles": ["basic-info.css", "tasks.css", "account.css"]
+        "styles": ["basic-info.css"]
+      }
+    },
+    "tasks": {
+      "web": {
+        "entry": "tasks.js",
+        "panelApi": 2,
+        "styles": ["tasks.css"]
       }
     },
     "script": {
@@ -16,8 +23,5 @@
       }
     }
   },
-  "bindings": [
-    { "surface": "script", "scriptType": "Whimbox", "page": "script" },
-    { "surface": "user", "scriptType": "Whimbox", "page": "account" }
-  ]
+  "bindings": [{ "surface": "script", "scriptType": "Whimbox", "page": "script" }]
 }
