@@ -74,7 +74,7 @@ class WhimboxManager(UserExpander):
     def can_run_user(self, entry):
         """沿用账号启用及剩余天数的代理准入条件。"""
         return super().can_run_user(entry) and (
-            self.task_info.mode != TaskMode.AUTO_PROXY or entry.Info.RemainedDay != 0
+            self.task_info.mode != TaskMode.AUTO_PROXY or entry.info.remained_day != 0
         )
 
     async def check(self):

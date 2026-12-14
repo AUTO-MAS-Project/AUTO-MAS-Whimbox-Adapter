@@ -110,13 +110,11 @@ async def test_blocks_catalog_and_mounted_assets(monkeypatch, tmp_path_factory):
     user_id = str(user_uid)
     _, documents = await Config.get_user(script_id, user_id)
     ui = config_editor_context(user)
-    assert ui.autoSave
     assert ui.blocks == [
         HostBlockOut(name="config_restore"),
-        DeclarativeBlockOut(groups=["action"]),
         PluginBlockOut(
             pageId="basic-info",
-            fallbackGroups=["Info"],
+            fallbackGroups=["info"],
             mount=frontend.surface_mount(name=NAME, page="basic-info"),
         ),
         PluginBlockOut(
@@ -124,16 +122,17 @@ async def test_blocks_catalog_and_mounted_assets(monkeypatch, tmp_path_factory):
             fallbackGroups=["OneDragon", "Task"],
             mount=frontend.surface_mount(name=NAME, page="tasks"),
         ),
-        DeclarativeBlockOut(groups=["Notify"]),
+        DeclarativeBlockOut(groups=["notify"]),
         HostBlockOut(name="webhooks"),
     ]
     assert [(pool.key, pool.kind) for pool in ui.backupTargets] == [
         ("mas", "user"),
         ("native", "script"),
     ]
-    assert any(
-        hint["field"] == "edit_native" and hint["editable"]
-        for hint in user._get_ui_hints()["action"]
+    assert "ScriptConfig" in user.info.supported_modes
+    assert all(
+        hint["field"] != "edit_native"
+        for hint in user._get_ui_hints().get("action", [])
     )
     assert {
         hint["field"]: hint["editable"] for hint in user._get_ui_hints()["Task"]
@@ -203,8 +202,8 @@ async def test_panel_javascript_and_catalog_alignment():
             == catalog["plugins.whimbox_adapter.panel.tasks.title"]
         )
         assert (
-            plugin["config"]["Info"]["Base"]["options"]["native"]
-            == catalog["plugins.whimbox_adapter.config.Info.Base.options.native"]
+            plugin["config"]["info"]["mode"]["options"]["native"]
+            == catalog["plugins.whimbox_adapter.config.info.mode.options.native"]
         )
     assert catalogs[0] == catalogs[1] == catalogs[2]
 

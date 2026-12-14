@@ -89,10 +89,10 @@ async def test_proxy_result_or_cancel_restores_before_releasing_user_lock(
 
         script_file = tmp_path_factory.mktemp("custom-script") / "after.cmd"
         script_file.write_text("exit 0")
-        config.Info.IfScriptAfterTask = True
-        config.Info.ScriptAfterTask = script_file
+        config.info.if_script_after_task = True
+        config.info.script_after_task = script_file
         await config.commit()
-        assert config.Info.ScriptAfterTask == script_file
+        assert config.info.script_after_task == script_file
 
         async def inaccessible_script(path, task_name):
             # Network/permission failure in the actual executor's preflight.
@@ -172,7 +172,7 @@ async def test_proxy_result_or_cancel_restores_before_releasing_user_lock(
     expander.history.save_user_history.assert_awaited_once()
     assert user.info.status == ("已取消" if cancel else "完成")
     assert config.Data.ProxyTimes == (0 if cancel else 1)
-    assert config.Info.RemainedDay == (5 if cancel else 4)
+    assert config.info.remained_day == (5 if cancel else 4)
     if not cancel:
         assert config.Data.LastProxyDate.date() == datetime.now(tz=UTC4).date()
 

@@ -95,7 +95,7 @@ def _read_overlay(ctx: _utils_config_restore.RestoreContext) -> dict:
 
     user = ctx.script_config.UserData[uuid.UUID(ctx.user_id)]
     return {
-        _INFO_SECTION: {"Base": user.Info.Base},
+        _INFO_SECTION: {"Base": user.info.mode},
         "OneDragon": {"IfRunAllAccounts": bool(user.OneDragon.IfRunAllAccounts)},
         "Task": {
             "Tasks": str(user.Task.Tasks or "{}"),
@@ -107,7 +107,7 @@ def _read_overlay(ctx: _utils_config_restore.RestoreContext) -> dict:
 def _group_restore(overlay: dict) -> dict[str, dict]:
     """把侧车分组为可回填的结构（来源段与展示快照排除）。
 
-    来源（``Info.Base``）回填旧值会静默翻转「MAS 是否写入上游」，恢复以
+    来源（``info.mode``）回填旧值会静默翻转「MAS 是否写入上游」，恢复以
     当前来源为准；展示快照是预览派生数据，无回填语义。
     """
 

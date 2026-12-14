@@ -14,6 +14,7 @@ from auto_mas_core import (
     HostBlock,
     PluginBlock,
     ScriptEntry,
+    TagItem,
     UiVisibility,
     UserEntry,
     ui_visibility,
@@ -41,7 +42,7 @@ from auto_mas_core.host.models_config_shared import (
 )
 from auto_mas_core.host.utils import UTC4
 from auto_mas_core.host.utils import constants as _utils_constants
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from .desktop_session import DesktopSessionRunFields
 
@@ -49,7 +50,7 @@ from .desktop_session import DesktopSessionRunFields
 # 专项自行生成账号标签，不依赖宿主私有展示函数。
 def _tag_notes(config: Any) -> dict:
     """备注标签。"""
-    notes = config.Info.Notes
+    notes = config.info.notes
     return {
         "text": (f"备注：{notes}" if len(notes) <= 20 else f"备注：{notes[:20]}..."),
         "color": "default",
@@ -68,7 +69,7 @@ def _tag_proxy(config: Any, label: str = "日常", tz: tzinfo = UTC4) -> dict:
 
 def _tag_remained_days(config: Any) -> dict:
     """剩余天数标签。"""
-    remained_day = config.Info.RemainedDay
+    remained_day = config.info.remained_day
     if remained_day == -1:
         tag_color = "default"
     elif remained_day == 0:
@@ -106,17 +107,11 @@ class WhimboxUserConfig(UserEntry):
     configs/config.json。
     """
 
-    @ui_visibility("action.edit_native")
-    def _edit_native_visibility(self) -> UiVisibility:
-        return self.native_config_visibility()
-
-    ui_auto_save = True
     ui_blocks = (
         HostBlock("config_restore"),
-        DeclarativeBlock(("action",)),
-        PluginBlock("basic-info", fallback_groups=("Info",)),
+        PluginBlock("basic-info", fallback_groups=("info",)),
         PluginBlock("tasks", fallback_groups=("OneDragon", "Task")),
-        DeclarativeBlock(("Notify",)),
+        DeclarativeBlock(("notify",)),
         HostBlock("webhooks"),
     )
 
@@ -138,85 +133,90 @@ class WhimboxUserConfig(UserEntry):
 
     Data: DataFields = Field(default_factory=DataFields)
 
-    class InfoFields(ConfigGroup):
-        Base: Annotated[
+    @model_validator(mode="before")
+    @classmethod
+    def _prepare_input(cls, value):
+        """旧版同时保存了基类默认值和专项设置，读取专项实际使用的值。"""
+        if isinstance(value, dict) and ("Info" in value or "Notify" in value):
+            value = dict(value)
+            if isinstance(value.get("Info"), dict) and isinstance(
+                value.get("info"), dict
+            ):
+                metadata = dict(value["info"])
+                for old, current in (
+                    ("Base", "mode"),
+                    ("Mode", "mode"),
+                    ("IfQuickConfig", "if_quick_config"),
+                ):
+                    if old in value["Info"]:
+                        metadata.pop(current, None)
+                value["info"] = metadata
+            if "Notify" in value:
+                value.pop("notify", None)
+        return super()._prepare_input(value)
+
+    async def _activate_from_payload(self, payload, *, regenerate_uuids=False):
+        await super()._activate_from_payload(
+            type(self)._prepare_input(payload), regenerate_uuids=regenerate_uuids
+        )
+
+    class InfoFields(UserEntry.Info):
+        mode: Annotated[
             Literal["shared", "independent", "native"],
             legacy(
                 group="Info",
                 name="Mode",
                 convert=_utils_constants.normalize_base_source,
             ),
+            legacy(group="Info", name="Base"),
         ] = Field(
             default_factory=lambda: "shared",
             description="base 来源三态（shared=共享/independent=独立/native=原生）：共享/独立= 用 MAS 面板配置（当前运行行为一致，为后续特殊功能预留），原生=直接用奇想盒 自带配置（MAS 零写入）",
         )
-
-        IfQuickConfig: bool = Field(
-            default_factory=lambda: False,
-            description="是否启用覆写层（覆写常规配置，与来源独立，按账号保存，默认关）：开启时原生态 也会在任务前把面板覆盖集写入奇想盒（overlay，任务结束还原）；共享/独立态 面板本就是 base 来源，开关暂无额外消费点，为后续特殊功能预留。默认关保证 「原生=零写入」与 _write_config_or_hint 报错里「切原生绕开写入」的出路成立",
+        if_quick_config: Annotated[bool, legacy(group="Info", name="IfQuickConfig")] = (
+            Field(
+                default_factory=lambda: False,
+                description="是否启用覆写层（覆写常规配置，与来源独立，按账号保存，默认关）：开启时原生态 也会在任务前把面板覆盖集写入奇想盒（overlay，任务结束还原）；共享/独立态 面板本就是 base 来源，开关暂无额外消费点，为后续特殊功能预留。默认关保证 「原生=零写入」与 _write_config_or_hint 报错里「切原生绕开写入」的出路成立",
+            )
         )
-
-        IfScriptAfterTask: bool = Field(
-            description="是否在任务后执行脚本", default_factory=lambda: False
-        )
-
-        IfScriptBeforeTask: bool = Field(
-            description="是否在任务前执行脚本", default_factory=lambda: False
-        )
-
-        Name: WindowsNameString = Field(
+        if_script_after_task: Annotated[
+            bool, legacy(group="Info", name="IfScriptAfterTask")
+        ] = Field(description="是否在任务后执行脚本", default_factory=lambda: False)
+        if_script_before_task: Annotated[
+            bool, legacy(group="Info", name="IfScriptBeforeTask")
+        ] = Field(description="是否在任务前执行脚本", default_factory=lambda: False)
+        name: Annotated[WindowsNameString, legacy(group="Info", name="Name")] = Field(
             description="账号名称", default_factory=lambda: "新账号"
         )
-
-        Notes: str = Field(description="备注", default_factory=lambda: "无")
-
-        RemainedDay: Annotated[int, Field(ge=-1, le=9999), none_as(-1)] = Field(
-            description="剩余天数", default_factory=lambda: -1
+        notes: Annotated[
+            str, legacy(group="Info", name="Notes"), ui(widget="textarea")
+        ] = Field(description="备注", default_factory=lambda: "无")
+        remained_day: Annotated[
+            int,
+            Field(ge=-1, le=9999),
+            none_as(-1),
+            legacy(group="Info", name="RemainedDay"),
+        ] = Field(description="剩余天数", default_factory=lambda: -1)
+        script_after_task: Annotated[
+            FilePath, legacy(group="Info", name="ScriptAfterTask")
+        ] = Field(description="任务后脚本路径", default_factory=lambda: None)
+        script_before_task: Annotated[
+            FilePath, legacy(group="Info", name="ScriptBeforeTask")
+        ] = Field(description="任务前脚本路径", default_factory=lambda: None)
+        enabled: Annotated[bool, legacy(group="Info", name="Status")] = Field(
+            description="账号状态", default_factory=lambda: True
         )
 
-        ScriptAfterTask: FilePath = Field(
-            description="任务后脚本路径", default_factory=lambda: None
-        )
+    info: InfoFields = Field(default_factory=InfoFields)
 
-        ScriptBeforeTask: FilePath = Field(
-            description="任务前脚本路径", default_factory=lambda: None
-        )
+    class NotifyFields(UserEntry.Notify):
+        if_send_statistic: Annotated[
+            bool,
+            legacy(group="Notify", name="IfSendStatistic"),
+            ui(visibility=lambda entry: entry._notify_visibility()),
+        ] = Field(default_factory=lambda: False, description="是否发送账号统计信息")
 
-        Status: bool = Field(description="账号状态", default_factory=lambda: True)
-
-        Tag: Virtual[str] = Field(
-            description="账号标签列表（JSON字符串，TagItem的dict列表）",
-            default_factory=lambda: None,
-        )
-
-    Info: InfoFields = Field(default_factory=InfoFields)
-
-    class NotifyFields(ConfigGroup):
-        Enabled: bool = Field(
-            default_factory=lambda: False, description="是否启用账号通知"
-        )
-
-        IfSendMail: bool = Field(
-            default_factory=lambda: False, description="是否发送邮件"
-        )
-
-        IfSendStatistic: bool = Field(
-            default_factory=lambda: False, description="是否发送账号统计信息"
-        )
-
-        IfServerChan: bool = Field(
-            default_factory=lambda: False, description="是否启用 Server 酱"
-        )
-
-        ServerChanKey: Annotated[str, ui(secret=True)] = Field(
-            default_factory=lambda: "", description="Server 酱密钥"
-        )
-
-        ToAddress: str = Field(
-            default_factory=lambda: "", description="账号通知收件地址"
-        )
-
-    Notify: NotifyFields = Field(default_factory=NotifyFields)
+    notify: NotifyFields = Field(default_factory=NotifyFields)
 
     class OneDragonFields(ConfigGroup):
         IfRunAllAccounts: bool = Field(
@@ -240,7 +240,9 @@ class WhimboxUserConfig(UserEntry):
         Catalog: Annotated[Virtual[str], ui(widget="textarea")] = None
 
     Task: TaskFields = Field(default_factory=TaskFields)
-    Notify_CustomWebhooks: ConfigCollection[Webhook] = collection(Webhook)
+    custom_webhooks: Annotated[
+        ConfigCollection[Webhook], legacy(group="", name="Notify_CustomWebhooks")
+    ] = collection(Webhook)
 
     @virtual_field("Task.Catalog")
     def task_catalog(self) -> str | None:
@@ -256,36 +258,20 @@ class WhimboxUserConfig(UserEntry):
             return json.dumps({"error": str(error)}, ensure_ascii=False)
         return json.dumps(asdict(catalog), ensure_ascii=False)
 
-    def getTags(self) -> str:
+    def getTags(self) -> list[dict[str, str]]:
         """生成奇想盒账号标签列表"""
         tags = []
         tags.append(_tag_proxy(self, "任务"))
         tags.append(_tag_remained_days(self))
         tags.append(_tag_notes(self))
-        return json.dumps(tags, ensure_ascii=False)
+        return tags
 
-    @virtual_field("Info.Tag")
-    def compute_Info_Tag(self):
+    @virtual_field("info.tags")
+    def compute_tags(self) -> list[TagItem]:
         try:
-            return self.getTags()
+            return [TagItem(**item) for item in self.getTags()]
         except Exception as exc:
-            return str(exc)
-
-    class Metadata(UserEntry.Info):
-        name: Virtual[str] = None  # pyright: ignore[reportIncompatibleVariableOverride]
-        enabled: Virtual[bool] = None  # pyright: ignore[reportIncompatibleVariableOverride]
-
-    info: Metadata = Field(default_factory=Metadata)  # pyright: ignore[reportIncompatibleVariableOverride]
-
-    @virtual_field("info.name")
-    def plugin_name(self):
-        """向宿主提供已有账号名称。"""
-        return self.Info.Name
-
-    @virtual_field("info.enabled")
-    def plugin_enabled(self):
-        """向宿主提供已有账号启用状态。"""
-        return self.Info.Status
+            return [TagItem(text=str(exc), color="red")]
 
 
 class WhimboxConfig(ScriptEntry):
@@ -298,8 +284,6 @@ class WhimboxConfig(ScriptEntry):
         return UiVisibility.HIDE
 
     "奇想盒配置（无限暖暖，BetterGI 线：无头 CLI + 日志面判定）"
-
-    ui_auto_save = True
 
     class InfoFields(ConfigGroup):
         Name: str = Field(

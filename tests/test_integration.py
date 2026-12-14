@@ -69,7 +69,7 @@ async def test_legacy_accounts_survive_save_and_reload(tmp_path, legacy_children
     await config_manager.flush()
     assert [str(uid) for uid in scripts[sid].users.keys()] == [first, second]
     assert scripts[sid].users[first].Task.Tasks == '{"daily":true}'
-    assert scripts[sid].info.name == "已保存托管"
+    assert scripts[sid].Info.Name == "已保存托管"
     config_manager.unregister_root(scripts)
     restored = ConfigCollection.build([WhimboxConfig])
     config_manager.register_root(restored, path)
