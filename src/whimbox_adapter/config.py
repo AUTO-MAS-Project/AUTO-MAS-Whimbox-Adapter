@@ -110,6 +110,7 @@ class WhimboxUserConfig(UserEntry):
     def _edit_native_visibility(self) -> UiVisibility:
         return self.native_config_visibility()
 
+    ui_auto_save = True
     ui_blocks = (
         HostBlock("config_restore"),
         DeclarativeBlock(("action",)),

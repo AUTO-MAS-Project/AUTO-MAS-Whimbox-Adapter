@@ -1,6 +1,6 @@
 var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
-  const { vue, antd, ui, icons, controls } = globalThis.__AUTO_MAS_HOST__
-  const { defineComponent, h, ref, reactive, computed, watch } = vue
+  const { vue, antd, ui, blocks, controls } = globalThis.__AUTO_MAS_HOST__
+  const { defineComponent, h, ref, shallowRef, computed, watch } = vue
 
   function parseJson(raw, fallback) {
     if (typeof raw !== 'string') return fallback
@@ -23,63 +23,125 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
     return groups
   }
 
+  function mergeOptions(raw, edits) {
+    const values = new Map(Object.entries(parseJson(raw, {})))
+    for (const [key, value] of edits) {
+      if (value === null) values.delete(key)
+      else values.set(key, value)
+    }
+    return Object.fromEntries(values)
+  }
+
   return defineComponent({
     name: 'WhimboxTasksPanel',
     props: { panel: { type: Object, required: true } },
     setup({ panel }) {
       const t = panel.t
-      const catalog = ref(null)
-      const overrides = reactive({ Tasks: {}, Options: {} })
-      const failure = ref(undefined)
+      const savingStep = ref(false)
+      const blankOption = ref(null)
+      const pendingOptions = shallowRef(null)
+      const handoffFailed = ref(false)
+      const disabled = computed(() => panel.locked.value || panel.busy.value || savingStep.value)
+      const task = computed(() => panel.values.value.Task || {})
+      const options = computed(() => mergeOptions(task.value.Options, pendingOptions.value ?? []))
+      const stepsEnabled = computed(() => parseJson(task.value.Tasks, {}))
+      let attempt
 
-      const disabled = computed(() => panel.locked.value || panel.busy.value)
-      const taskValues = computed(() => panel.values.value.Task || {})
-      const runAll = computed(() => panel.values.value.OneDragon?.IfRunAllAccounts === true)
-
-      function syncConfig() {
-        const task = taskValues.value
-        catalog.value = parseJson(task.Catalog, null)
-        overrides.Tasks = parseJson(task.Tasks, {})
-        overrides.Options = parseJson(task.Options, {})
-        failure.value = undefined
-      }
-
-      watch([taskValues, () => panel.configRevision.value], syncConfig, {
-        immediate: true,
-        deep: true,
-      })
-
-      async function draftField(group, field, value) {
-        if (disabled.value) return
+      async function write(field, value, phase = 'commit') {
         try {
-          const result = await panel.saveConfig([{ group, field, value }], 'draft')
-          failure.value = result.ok ? undefined : result.message
+          const result = await panel.saveConfig([{ group: 'Task', field, value }], phase)
+          if (!result.ok && phase === 'commit') panel.notify('error', result.message || t('panel.tasks.saveFailed'))
+          return result.ok
         } catch (error) {
-          failure.value = error.message
+          if (phase === 'commit') panel.notify('error', error.message || t('panel.tasks.saveFailed'))
+          return false
         }
       }
 
-      function saveOverride(field, key, value) {
+      async function saveStep(key, value) {
         if (disabled.value) return
-        const next = { ...overrides[field], [key]: value }
-        if (value === null) delete next[key]
-        overrides[field] = next
-        void draftField('Task', field, JSON.stringify(next))
+        savingStep.value = true
+        try {
+          await write('Tasks', JSON.stringify({ ...stepsEnabled.value, [key]: value }))
+        } finally {
+          savingStep.value = false
+        }
       }
 
+      // 只暂留宿主还未接收的按键补丁。交接后的未保存提示与重试由宿主的保存栏处理。
+      function handoffOptions() {
+        const edits = pendingOptions.value
+        if (!edits) return true
+        if (attempt?.edits === edits) return attempt.result
+        if (disabled.value) {
+          handoffFailed.value = true
+          return false
+        }
+        const result = write('Options', JSON.stringify(mergeOptions(task.value.Options, edits)), 'draft').then(ok => {
+          if (pendingOptions.value === edits) {
+            if (ok) pendingOptions.value = null
+            handoffFailed.value = !ok
+          }
+          return ok
+        }).finally(() => {
+          if (attempt?.edits === edits) attempt = undefined
+        })
+        attempt = { edits, result }
+        return result
+      }
+
+      function updateOption(key, value) {
+        pendingOptions.value = new Map(pendingOptions.value).set(key, value)
+        void handoffOptions()
+      }
+
+      async function commitOptions() {
+        if (await handoffOptions() && !pendingOptions.value && !disabled.value) {
+          await write('Options', task.value.Options)
+        }
+      }
+
+      watch(disabled, locked => { if (!locked) return handoffOptions() })
+      panel.registerBeforeLeave?.(() => {
+        if (!pendingOptions.value) return true
+        try {
+          panel.notify('warning', t('panel.tasks.unstagedOptions'))
+        } catch (error) {
+          console.warn(error)
+        }
+        return false
+      })
+
       function renderOptionControl(option) {
-        const effective = overrides.Options[option.key] ?? option.default
-        const save = value => saveOverride('Options', option.key, value)
+        const effective = options.value[option.key] ?? option.default
+        const empty = value => value === '' || value == null
+        const update = value => updateOption(option.key, empty(value) ? null : value)
+        const save = value => {
+          update(value)
+          return commitOptions()
+        }
         const common = { disabled: disabled.value }
+        const display = blankOption.value === option.key ? null : effective
+        const input = {
+          'onUpdate:value': value => {
+            blankOption.value = empty(value) ? option.key : null
+            update(value)
+          },
+          onBlur: () => {
+            if (blankOption.value === option.key) blankOption.value = null
+            return commitOptions()
+          },
+          onPressEnter: event => event.target.blur(),
+        }
         if (option.field_type === 'bool') {
           return h(antd.Switch, { ...common, checked: effective === true, 'aria-label': option.display, onChange: save })
         }
         if (option.field_type === 'int') {
           return h(antd.InputNumber, {
             ...common,
+            ...input,
             class: 'whimbox-full-width',
-            value: effective ?? null,
-            onChange: value => save(value === '' || value === undefined ? null : value),
+            value: display ?? null,
           })
         }
         if (option.field_type === 'select' || option.field_type === 'multi_select') {
@@ -103,20 +165,19 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
               if (multiple) {
                 const next = new Set(Array.isArray(value) ? value : [])
                 const retained = selected.filter(item => next.delete(item))
-                save([...retained, ...next])
-              } else {
-                save(value === undefined || value === '' ? null : value)
+                return save([...retained, ...next])
               }
+              return save(value)
             },
           })
         }
         return h(antd.Input, {
           ...common,
+          ...input,
           class: 'whimbox-task-input',
           size: 'large',
           placeholder: t('panel.tasks.text'),
-          value: effective ?? '',
-          'onUpdate:value': value => save(value === '' ? null : value),
+          value: display ?? '',
         })
       }
 
@@ -156,19 +217,6 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
         return message ? alert('error', message) : null
       }
 
-      function renderSettings() {
-        const label = t('OneDragon.IfRunAllAccounts.label')
-        return section(t('panel.tasks.settings'), [
-          h('div', { class: ['whimbox-step-row', { 'is-off': !runAll.value }] }, [
-            ...renderTaskRow(label, runAll.value, value => void draftField('OneDragon', 'IfRunAllAccounts', value)),
-            h(antd.Tooltip, { title: t('OneDragon.IfRunAllAccounts.tip') }, {
-              default: () => h(icons.QuestionCircleOutlined, { class: 'whimbox-task-help' }),
-            }),
-          ]),
-          fieldError('OneDragon', 'IfRunAllAccounts'),
-        ])
-      }
-
       function renderFlow(cat) {
         const steps = cat?.steps || []
         return section(
@@ -180,10 +228,10 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
                 tag(steps.length),
               ]),
               steps.length ? h('ol', { class: 'whimbox-step-list', role: 'list' }, steps.map((step, index) => {
-                const checked = overrides.Tasks[step.key] ?? true
+                const checked = stepsEnabled.value[step.key] ?? true
                 const number = h('span', { class: 'whimbox-step-index' }, String(index + 1))
                 return h('li', { key: step.key, class: ['whimbox-step-row', { 'is-off': !checked }] },
-                  renderTaskRow(step.display, checked, value => saveOverride('Tasks', step.key, value), [number]))
+                  renderTaskRow(step.display, checked, value => saveStep(step.key, value), [number]))
               })) : empty('panel.tasks.stepsEmpty'),
             ]),
             h(antd.TypographyText, { type: 'secondary', class: 'whimbox-task-hint' }, {
@@ -205,25 +253,29 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
                 ))
               : empty('panel.tasks.optionsEmpty'),
           ]),
+          handoffFailed.value ? h(antd.Alert, {
+            type: 'warning',
+            showIcon: true,
+            message: t('panel.tasks.unstagedOptions'),
+          }, {
+            action: () => h(antd.Button, { size: 'small', disabled: disabled.value, onClick: commitOptions },
+              { default: () => t('panel.tasks.retrySave') }),
+          }) : null,
           fieldError('Task', 'Options'),
         ] : [], cat ? tag(options.length) : null)
       }
 
       return () => {
-        const cat = catalog.value
+        const cat = parseJson(task.value.Catalog, null)
         const ready = cat && cat.error === undefined ? cat : null
-        const notice = failure.value
-          ? alert('error', [t('panel.tasks.saveFailed'), failure.value].join(' · '))
-          : !ready
-            ? alert('warning', cat?.error || t('panel.tasks.catalogFailed'))
-            : null
+        const notice = ready ? null : alert('warning', cat?.error || t('panel.tasks.catalogFailed'))
         return h(antd.Form, { layout: 'vertical', class: 'whimbox-tasks-panel' }, {
           default: () => [
             notice,
             h(antd.Row, { gutter: 24, class: 'whimbox-task-columns' }, {
               default: () => [
                 h(antd.Col, { xs: 24, lg: 10, class: 'whimbox-task-flow' }, {
-                  default: () => [renderSettings(), renderFlow(ready)],
+                  default: () => [h(blocks.DeclarativeGroup, { panel, groups: ['OneDragon'] }), renderFlow(ready)],
                 }),
                 h(antd.Col, { xs: 24, lg: 14 }, { default: () => renderOptions(ready) }),
               ],

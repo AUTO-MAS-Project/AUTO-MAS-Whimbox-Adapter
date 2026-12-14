@@ -19,10 +19,8 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
     name: 'WhimboxBasicInfoPanel',
     props: { panel: { type: Object, required: true } },
     setup({ panel }) {
-      const draftPanel = {
+      const infoPanel = {
         ...panel,
-        // 保留声明式分组由宿主底部的保存按钮统一提交的行为。
-        saveConfig: changes => panel.saveConfig(changes, 'draft'),
         groups: computed(() =>
           panel.groups.value.map(group => {
             if (group.name !== 'Info') return group
@@ -39,7 +37,7 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
           })
         ),
       }
-      const renderInfo = () => h(blocks.DeclarativeGroup, { panel: draftPanel, groups: ['Info'] })
+      const renderInfo = () => h(blocks.DeclarativeGroup, { panel: infoPanel, groups: ['Info'] })
       if (!supportsBasicInfo || !blocks.ConfigSourceBlock) return renderInfo
 
       const sourceOptions = computed(() => [
@@ -61,7 +59,7 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
             default: () => h(antd.Row, { gutter: 24 }, {
               default: () => h(antd.Col, { span: 24 }, {
                 default: () => h(blocks.ConfigSourceBlock, {
-                  panel: draftPanel,
+                  panel: infoPanel,
                   baseBinding: { group: 'Info', field: 'Base' },
                   quickConfigBinding: { group: 'Info', field: 'IfQuickConfig' },
                   options: sourceOptions.value,

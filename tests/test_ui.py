@@ -110,6 +110,7 @@ async def test_blocks_catalog_and_mounted_assets(monkeypatch, tmp_path_factory):
     user_id = str(user_uid)
     _, documents = await Config.get_user(script_id, user_id)
     ui = config_editor_context(user)
+    assert ui.autoSave
     assert ui.blocks == [
         HostBlockOut(name="config_restore"),
         DeclarativeBlockOut(groups=["action"]),
@@ -206,6 +207,13 @@ async def test_panel_javascript_and_catalog_alignment():
             == catalog["plugins.whimbox_adapter.config.Info.Base.options.native"]
         )
     assert catalogs[0] == catalogs[1] == catalogs[2]
+
+
+def test_task_panel_option_drafts():
+    subprocess.run(
+        ["node", str(SOURCE / "tests/task_ui.test.cjs"), str(UI / "tasks.js")],
+        check=True,
+    )
 
 
 def test_wheel_contains_ui_and_locales(monkeypatch):
