@@ -12,7 +12,7 @@ from .tools.restore_service import RESTORE_POOLS
 
 router = APIRouter()
 router.include_router(backup_router)
-router.include_router(task_router, prefix="/api/scripts")
+router.include_router(task_router, prefix="/api/plugin/whimbox_adapter")
 
 
 class Plugin(ScriptAdapterPlugin):

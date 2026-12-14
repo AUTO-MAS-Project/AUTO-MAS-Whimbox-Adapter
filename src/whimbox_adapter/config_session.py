@@ -31,7 +31,6 @@ from pathlib import Path
 
 from auto_mas_core import ScriptConfigWorker
 from auto_mas_core.host.core import Publisher
-from auto_mas_core.host.core_ws import protocol
 from auto_mas_core.host.models_schema import WSTaskNoticeData
 from auto_mas_core.host.task_proxy_helpers import push_dispatch_log
 from auto_mas_core.host.utils import (
@@ -50,9 +49,9 @@ logger = get_logger("奇想盒 脚本设置")
 class ScriptConfigTask(ScriptConfigWorker):
     """无参数启动奇想盒 app，供用户修改程序设置（原生 GUI 原生来源）。"""
 
-    def __init__(self, expander, user, config):
+    def __init__(self, expander, user, config, *, device=None):
         """绑定配置会话的运行节点，原生 GUI 使用托管配置目录。"""
-        super().__init__(expander, user, config)
+        super().__init__(expander, user, config, device=device)
         self.script_config = expander.script_config
         self.cur_user_item = user
         self.process_manager = ProcessManager()
@@ -97,7 +96,7 @@ class ScriptConfigTask(ScriptConfigWorker):
         logger.opt(exception=True).warning(f"奇想盒设置任务出现异常: {e}")
         await Publisher.send(
             id=str(self.task_info.uid),
-            type=protocol.TASK_NOTICE,
+            type="task.notice",
             data=WSTaskNoticeData(
                 level="error", message=f"奇想盒设置任务出现异常: {e}"
             ),

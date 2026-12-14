@@ -128,12 +128,17 @@ async def test_public_crud_restore_and_plugin_capabilities(
                 "/api/scripts/update",
                 json={
                     "scriptId": sid,
-                    "data": {"Run": {"ExecutionSession": "desktop"}},
+                    "data": {
+                        "Info": {"Name": "已编辑托管"},
+                        "Run": {"ExecutionSession": "desktop"},
+                    },
                 },
             )
         ).json()
         assert updated["code"] == 200, updated
-        assert scripts[sid].Run.ExecutionSession == "desktop"
+        assert scripts[sid].Info.Name == "已编辑托管"
+        # 分身由宿主的全局清单配置。托管编辑器跳过留给旧档迁移的隐藏值。
+        assert scripts[sid].Run.ExecutionSession == "main"
         added = (
             await client.post("/api/scripts/user/add", json={"scriptId": sid})
         ).json()
