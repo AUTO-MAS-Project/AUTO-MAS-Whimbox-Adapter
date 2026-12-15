@@ -32,6 +32,7 @@ from auto_mas_core.host.utils_common_process_runner import (
 
 from .auto_proxy import AutoProxyTask
 from .config_session import ScriptConfigTask
+from .localization import messages
 from .tools import update as backend_update
 from .tools.managed_recovery import WhimboxInstallAdapter
 from .tools.update import (
@@ -74,7 +75,7 @@ class WhimboxManager(UserExpander):
     def can_run_user(self, entry):
         """沿用账号启用及剩余天数的代理准入条件。"""
         return super().can_run_user(entry) and (
-            self.task_info.mode != TaskMode.AUTO_PROXY or entry.Info.RemainedDay != 0
+            self.task_info.mode != TaskMode.AUTO_PROXY or entry.info.remained_day != 0
         )
 
     async def check(self):
@@ -227,9 +228,11 @@ class WhimboxManager(UserExpander):
             if self.task_info.mode == TaskMode.AUTO_PROXY:
                 users = list(self.script_info.users.values())
                 completed = sum(user.info.status == "完成" for user in users)
+                title = messages()["report.batch"]
+                script_name = self.script_info.info.name or "Whimbox"
                 data = {
-                    "title": "自动代理任务报告",
-                    "script_name": self.script_info.info.name or "空白",
+                    "title": title,
+                    "script_name": script_name,
                     "start_time": self.begin_time,
                     "end_time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                     "completed_count": completed,
@@ -239,7 +242,7 @@ class WhimboxManager(UserExpander):
                     "result": self.script_info.result,
                 }
                 await Notify.push_proxy_result(
-                    title=f"{self.script_info.info.name or '空白'}的自动代理任务报告",
+                    title=f"{script_name} · {title}",
                     report=TaskResultReport.from_message(data),
                     task_info=self.task_info,
                 )

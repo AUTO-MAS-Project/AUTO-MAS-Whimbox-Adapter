@@ -75,6 +75,7 @@ class WhimboxTaskDecl:
     display: str
     """显示名 = 上游模板 description"""
 
+    enabled: bool = True
     section: str = "OneDragonDefaultSteps"
     """上游配置节"""
 
@@ -93,7 +94,7 @@ class WhimboxOptionDecl:
     """值域（setting_options / material 派生；multi_select 为候选集）"""
 
     default: object = None
-    """上游模板默认值（布尔语义的字符串已归一为 bool）"""
+    """无账号覆盖时的原生值（缺省取模板值）"""
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -103,6 +104,10 @@ class WhimboxCatalog:
     steps: tuple[WhimboxTaskDecl, ...] = ()
     options: tuple[WhimboxOptionDecl, ...] = ()
     upstream_version: str = ""
+    run_all_accounts: bool = False
+    energy: dict = field(default_factory=dict)
+    scripts: dict[str, list[str]] = field(default_factory=dict)
+    flows: dict[str, list[dict]] = field(default_factory=dict)
 
 
 # ── 运行判定（纯函数，marker 表见 tools/marker.py） ────────────────────────

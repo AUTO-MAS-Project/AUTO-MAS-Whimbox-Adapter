@@ -18,36 +18,12 @@
 
 """奇想盒日志面 marker 表与判定器（IRunResultParser 默认实现）。
 
-marker 表按上游 v3.0.5 源码定稿（whimbox/main.py、task/task_template.py、
-task/daily_task/all_in_one_task.py），全部取自上游用户可见输出（黑箱「允许依赖」
-白名单）。上游版本微调时只改本表数据、不改逻辑。
-
-行格式（loguru 默认 format）::
-
-    2026-09-13 21:27:00.123 | INFO     | all_in_one_task:step_dig:330 - 美鸭梨挖掘
-    └ 时间列 (0,23)                        └ 模块:函数:行号 - 消息
-
-判定语义（源码级实锤）：
-
-- 顶层任务无论成败都会走完 main.py:80-81 两行——``一条龙任务完成: {message}``
-  与 ``任务结束，程序退出``，所以**收尾行只证明进程正常走完，不证明任务成功**；
-- ``message`` 是顶层 ``TaskResult.message``：正常完成时由 step8 组装成
-  ``任务结果如下：`` 块（all_in_one_task.py:458/468），提前中止时是失败原因
-  （如「自动启动游戏」失败即 ``update_task_result(FAILED)`` 后直接跳到结束，
-  见 all_in_one_task.py:315-316）；**结果块头出不出现就是上游自己的成败面**，
-  MAS 只读它、不自造判定信号。
-- ⚠️ step8 不是最后一步：适配层恒写 ``auto_close_game=true``，上游因此必定把
-  ``step_close_game`` 排在 step8 之后（all_in_one_task.py:135-136）；它失败时用
-  ``update_task_result(FAILED, "关闭游戏失败")``（:501-502）**覆盖掉刚写入的结果块**。
-  该路径下结果块在上游那里根本没打印出来，MAS 判 failed（与上游自身状态一致），
-  但分步 ✅/❌ 不可得——所以失败文案只陈述上游给的原因，不断言完成度。
-- traceback 不得当进程级致命：每个 TaskTemplate 的 catch-all 都会打印
-  （task_template.py:259-267），**单步子任务的异常同样会打**，而上游的处理是
-  「记 ❌ 后继续跑下一步」；顶层异常则由「完成行消息不含结果块头」自然判负，
-  不需要关键词兜底。按关键词判 fatal 会杀掉上游本来会继续跑完的一轮。
-
-⚠️ 不得把结果块里的单步 ❌ 行当进程级失败（对齐 BetterGI「[ERR] 不判 fatal」
-教训——单步失败 ≠ 进程失败）。
+对照奇想盒 3.3.3 的 main.run_one_dragon、TaskTemplate 和 AllInOneTask：
+- 普通进度也可能带 ✅。只用完成行、结果块和退出标记判断序列，保留分项原文。
+- step8 汇总后还可能执行 step_finish_actions。关闭游戏失败时，上游会用失败原因
+  覆盖汇总，此时无法从完成行还原分项结果。
+- 子任务异常也会打印 traceback，后续步骤仍可能继续。分项 ❌ 和 traceback
+  均不能单独判为进程失败。
 """
 
 from collections.abc import Callable
@@ -82,7 +58,7 @@ def is_benign_marker(text: str) -> bool:
     return any(marker in text for marker in WHIMBOX_BENIGN_MARKERS)
 
 
-# 完成行锚点与结果块头：main.py:80 打出顶层任务结果 message，正常完成时其首行
+# 完成行锚点与结果块头：main.run_one_dragon 打出顶层任务结果 message，正常完成时其首行
 # 为「任务结果如下：」，其后逐行 ✅/⏭️/❌ 结果（多账号按「账号N：」分组）
 WHIMBOX_COMPLETION_MARKER = "一条龙任务完成:"
 WHIMBOX_RESULT_BLOCK_HEAD = "任务结果如下："

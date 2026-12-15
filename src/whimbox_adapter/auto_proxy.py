@@ -57,6 +57,7 @@ from auto_mas_core.host.utils import UTC4, get_logger
 
 import whimbox_adapter.notifications as _format_whimbox
 from whimbox_adapter.config import WhimboxUserConfig
+from whimbox_adapter.localization import messages
 
 from .contracts import (
     IRunEventFeed,
@@ -148,7 +149,7 @@ class AutoProxyTask(AutoProxyWorker):
         # （覆写常规配置，overlay：任务前物化面板覆盖集、结束还原，与家族「原生+开启」语义一致）
         self.config_base = read_config_base(self.cur_user_config)
         self.use_mas_config = self.config_base != CONFIG_BASE_NATIVE or bool(
-            self.cur_user_config.Info.IfQuickConfig
+            self.cur_user_config.info.if_quick_config
         )
 
         self.root_path = Path(str(self.script_config.Info.RootPath or ""))
@@ -216,7 +217,7 @@ class AutoProxyTask(AutoProxyWorker):
         ):
             await self.cur_user_item.set_state(status="跳过")
             return "今日代理次数已达上限, 跳过该账号"
-        if self.cur_user_config.Info.RemainedDay == 0:
+        if self.cur_user_config.info.remained_day == 0:
             await self.cur_user_item.set_state(status="跳过")
             return "账号剩余天数为 0, 跳过该账号"
 
@@ -240,7 +241,7 @@ class AutoProxyTask(AutoProxyWorker):
         tasks = parse_override_map(self.cur_user_config.Task.Tasks)
         options = parse_override_map(self.cur_user_config.Task.Options)
         self.config_surface.materialize_overrides(
-            {str(k): bool(v) for k, v in tasks.items()},
+            tasks,
             options,
             run_all_accounts=bool(self.cur_user_config.OneDragon.IfRunAllAccounts),
         )
@@ -671,13 +672,19 @@ class AutoProxyTask(AutoProxyWorker):
                 start_time = getattr(self, "user_start_time", datetime.now())
                 statistics["start_time"] = start_time.strftime("%Y-%m-%d %H:%M:%S")
                 statistics["end_time"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                labels = messages()
                 statistics["user_result"] = (
-                    "一条龙任务已完成" if self.run_book else self.cur_user_item.result
+                    labels["report.completed"]
+                    if self.run_book
+                    else self.cur_user_item.result
                 )
                 success_symbol = "√" if self.run_book else "X"
                 await Notify.push_statistics_report(
                     payload=_format_whimbox.build_statistics_payload(
-                        title=f"{datetime.now().strftime('%m-%d')} |{success_symbol}|  {self.cur_user_item.info.name} 的奇想盒自动代理统计报告",
+                        title=f"{datetime.now():%m-%d} |{success_symbol}|  "
+                        + labels["report.account"].format(
+                            name=self.cur_user_item.info.name
+                        ),
                         message=statistics,
                     ),
                     user_config=self.cur_user_config,
@@ -698,10 +705,10 @@ class AutoProxyTask(AutoProxyWorker):
         if self.run_book:
             if (
                 self.cur_user_config.Data.ProxyTimes == 0
-                and self.cur_user_config.Info.RemainedDay != -1
+                and self.cur_user_config.info.remained_day != -1
             ):
-                self.cur_user_config.Info.RemainedDay = (
-                    self.cur_user_config.Info.RemainedDay - 1
+                self.cur_user_config.info.remained_day = (
+                    self.cur_user_config.info.remained_day - 1
                 )
                 await self.cur_user_config.commit()
             self.cur_user_config.Data.ProxyTimes = (
@@ -758,9 +765,9 @@ class AutoProxyTask(AutoProxyWorker):
     async def run_user_scripts_before(self):
         """账号前置脚本每轮只执行一次。"""
         self._user_scripts_started = True
-        if self.cur_user_config.Info.IfScriptBeforeTask:
+        if self.cur_user_config.info.if_script_before_task:
             await execute_script_task(
-                self.cur_user_config.Info.ScriptBeforeTask, "奇想盒账号任务前脚本"
+                self.cur_user_config.info.script_before_task, "奇想盒账号任务前脚本"
             )
 
     async def run_user_scripts_after(self):
@@ -768,10 +775,10 @@ class AutoProxyTask(AutoProxyWorker):
         if not self._user_scripts_started:
             return
         self._user_scripts_started = False
-        if self.cur_user_config.Info.IfScriptAfterTask:
+        if self.cur_user_config.info.if_script_after_task:
             try:
                 await execute_script_task(
-                    self.cur_user_config.Info.ScriptAfterTask, "奇想盒账号任务后脚本"
+                    self.cur_user_config.info.script_after_task, "奇想盒账号任务后脚本"
                 )
             except Exception as error:
                 message = f"账号任务后脚本执行失败：{error}"

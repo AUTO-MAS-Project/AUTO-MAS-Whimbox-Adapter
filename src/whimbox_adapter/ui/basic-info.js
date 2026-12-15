@@ -1,7 +1,7 @@
 var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
   const { vue, antd, blocks } = globalThis.__AUTO_MAS_HOST__
   const blockProps = blocks?.BasicInfoBlock?.props
-  // 账号标题和只读标签一同加入宿主的基本信息块。
+  // 旧版宿主缺少基本信息块时使用动态表单。
   const supportsBasicInfo = Array.isArray(blockProps)
     ? blockProps.includes('heading')
     : Object.hasOwn(blockProps ?? {}, 'heading')
@@ -9,10 +9,10 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
 
   const { computed, defineComponent, h } = vue
   const scriptHooks = new Set([
-    'IfScriptBeforeTask',
-    'ScriptBeforeTask',
-    'IfScriptAfterTask',
-    'ScriptAfterTask',
+    'if_script_before_task',
+    'script_before_task',
+    'if_script_after_task',
+    'script_after_task',
   ])
 
   return defineComponent({
@@ -23,12 +23,12 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
         ...panel,
         groups: computed(() =>
           panel.groups.value.map(group => {
-            if (group.name !== 'Info') return group
+            if (group.name !== 'info') return group
             return {
               ...group,
               // 宿主在通知前独立渲染脚本钩子，旧版声明式表单无需重复展示。
               hints: group.hints.filter(hint => {
-                if (hint.field === 'IfQuickConfig' && panel.values.value.Info?.Base !== 'native') {
+                if (hint.field === 'if_quick_config' && panel.values.value.info?.mode !== 'native') {
                   return false
                 }
                 return !scriptHooks.has(hint.field)
@@ -37,7 +37,7 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
           })
         ),
       }
-      const renderInfo = () => h(blocks.DeclarativeGroup, { panel: infoPanel, groups: ['Info'] })
+      const renderInfo = () => h(blocks.DeclarativeGroup, { panel: infoPanel, groups: ['info'] })
       if (!supportsBasicInfo || !blocks.ConfigSourceBlock) return renderInfo
 
       const sourceOptions = computed(() => [
@@ -46,26 +46,21 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
         { value: 'native', icon: 'setting' },
       ].map(option => ({
         ...option,
-        title: panel.t(`Info.Base.options.${option.value}`),
+        title: panel.t(`info.mode.options.${option.value}`),
         description: panel.t(`panel.source.${option.value}`),
       })))
-      const extraFields = computed(() => [
-        { field: 'Tag', type: 'tag', hint: panel.t('Info.Tag.tip'), grid: { xs: 8, md: 8 } },
-      ])
-
       return () =>
         h('div', { class: 'whimbox-basic-info' }, [
-          h(blocks.BasicInfoBlock, { panel, extraFields: extraFields.value }, {
+          h(blocks.BasicInfoBlock, { panel }, {
             default: () => h(antd.Row, { gutter: 24 }, {
               default: () => h(antd.Col, { span: 24 }, {
                 default: () => h(blocks.ConfigSourceBlock, {
                   panel: infoPanel,
-                  baseBinding: { group: 'Info', field: 'Base' },
-                  quickConfigBinding: { group: 'Info', field: 'IfQuickConfig' },
+                  baseBinding: { group: 'info', field: 'mode' },
+                  quickConfigBinding: { group: 'info', field: 'if_quick_config' },
                   options: sourceOptions.value,
-                  alertMessage: panel.t('Info.Base.tip'),
-                  showActions: false,
-                  showQuickConfig: panel.values.value.Info?.Base === 'native',
+                  alertMessage: panel.t('info.mode.tip'),
+                  showQuickConfig: panel.values.value.info?.mode === 'native',
                   embedded: true,
                 }),
               }),
