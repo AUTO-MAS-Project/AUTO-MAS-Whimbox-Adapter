@@ -28,6 +28,8 @@ from pydantic import (
     Field,
 )
 
+from whimbox_adapter.localization import messages
+
 
 class WhimboxTaskCatalogItem(BaseModel):
     """任务目录条目：一条龙步骤开关（上游三件套机械转换）"""
@@ -118,7 +120,7 @@ async def get_whimbox_task_catalog_api(
     try:
         if not scriptId:
             return WhimboxTaskCatalogOut(
-                code=400, status="error", message="缺少 scriptId"
+                code=400, status="error", message=messages()["configError.script"]
             )
         from whimbox_adapter import api_service as whimbox_api
 
@@ -152,7 +154,7 @@ async def get_whimbox_task_catalog_api(
             upstream_version=catalog.upstream_version,
         )
         return WhimboxTaskCatalogOut(
-            message=f"共 {len(data.steps)} 个步骤, {len(data.options)} 个参数字段",
+            message="",
             data=data,
         )
     except Exception as e:

@@ -178,6 +178,12 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
 
       const activeTab = ref('steps')
       const label = key => t('panel.tasks.' + key)
+      // 任务和可选值仍由本机奇想盒提供，新增字段直接显示上游描述。
+      const fieldName = field => {
+        const key = 'panel.tasks.field.' + field.key
+        if (panel.locale?.value === 'zh-CN') return field.display
+        return panel.translate?.([key]).messages[key] ?? field.display
+      }
       const icon = name => h(icons[name], { 'aria-hidden': true })
       const energySection = 'OneDragonEnergyAllocation'
       const flowSections = { pre: 'OneDragonPreCustomSteps', post: 'OneDragonPostCustomSteps' }
@@ -239,12 +245,13 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
       function renderSteps(cat) {
         const steps = cat.steps.map((step, index) => {
           const changed = Object.hasOwn(stepsEnabled.value, step.key)
+          const display = fieldName(step)
           const enabled = stepsEnabled.value[step.key] ?? step.enabled ?? true
           return h('div', { class: 'wb-line', key: step.key }, [
             h('span', { class: 'wb-index' }, String(index + 1)),
-            h('span', { class: 'wb-name' }, step.display),
+            h('span', { class: 'wb-name' }, display),
             changed ? action(label('inherit'), () => saveStep(step.key, null), 'UndoOutlined') : null,
-            toggle(step.display, enabled, flag => saveStep(step.key, flag)),
+            toggle(display, enabled, flag => saveStep(step.key, flag)),
           ])
         })
         return [
@@ -327,9 +334,13 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
         const prefs = Object.entries(energy.preferences).map(([key, choices]) => {
           const field = energyKey(key)
           const name = label('energy.' + key)
+          const optionsForDisplay = choices.map(value => ({
+            value,
+            label: value === '不做' ? label('skip') : value === '数量最多的材料' ? label('most') : value,
+          }))
           return h('div', { class: 'wb-pref', key }, [
             h('div', { class: 'wb-line' }, [name, reset(field)]),
-            choose(name, choices, options.value[field] ?? energy.values[key], value => saveOption(field, value)),
+            choose(name, optionsForDisplay, options.value[field] ?? energy.values[key], value => saveOption(field, value)),
           ])
         })
         const priority = energyKey('double_priority')
@@ -389,7 +400,8 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
 
       function renderAdvanced(cat) {
         const groups = new Map()
-        for (const option of cat.options) {
+        for (const entry of cat.options) {
+          const option = { ...entry, display: fieldName(entry) }
           const section = option.key.includes('mira_crown') ? 'crown'
             : ['ability_plan', 'start_rhythms', 'persistent_abilities'].includes(option.key) ? 'ability' : 'options'
           if (!groups.has(section)) groups.set(section, [])

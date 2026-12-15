@@ -57,6 +57,7 @@ from auto_mas_core.host.utils import UTC4, get_logger
 
 import whimbox_adapter.notifications as _format_whimbox
 from whimbox_adapter.config import WhimboxUserConfig
+from whimbox_adapter.localization import messages
 
 from .contracts import (
     IRunEventFeed,
@@ -240,7 +241,7 @@ class AutoProxyTask(AutoProxyWorker):
         tasks = parse_override_map(self.cur_user_config.Task.Tasks)
         options = parse_override_map(self.cur_user_config.Task.Options)
         self.config_surface.materialize_overrides(
-            {str(k): bool(v) for k, v in tasks.items()},
+            tasks,
             options,
             run_all_accounts=bool(self.cur_user_config.OneDragon.IfRunAllAccounts),
         )
@@ -671,13 +672,19 @@ class AutoProxyTask(AutoProxyWorker):
                 start_time = getattr(self, "user_start_time", datetime.now())
                 statistics["start_time"] = start_time.strftime("%Y-%m-%d %H:%M:%S")
                 statistics["end_time"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                labels = messages()
                 statistics["user_result"] = (
-                    "一条龙任务已完成" if self.run_book else self.cur_user_item.result
+                    labels["report.completed"]
+                    if self.run_book
+                    else self.cur_user_item.result
                 )
                 success_symbol = "√" if self.run_book else "X"
                 await Notify.push_statistics_report(
                     payload=_format_whimbox.build_statistics_payload(
-                        title=f"{datetime.now().strftime('%m-%d')} |{success_symbol}|  {self.cur_user_item.info.name} 的奇想盒自动代理统计报告",
+                        title=f"{datetime.now():%m-%d} |{success_symbol}|  "
+                        + labels["report.account"].format(
+                            name=self.cur_user_item.info.name
+                        ),
                         message=statistics,
                     ),
                     user_config=self.cur_user_config,

@@ -559,7 +559,8 @@ async def test_backend_exit_is_visible_while_game_is_still_retained(
         desktop_process_target.reset(token)
 
 
-async def test_energy_and_flow_use_native_values_and_restore(tmp_path, monkeypatch):
+@pytest.fixture
+def energy_config(tmp_path):
     from whimbox_adapter.tools import upstream
 
     surface = upstream.WheelAssetsConfigSurface(tmp_path)
@@ -587,7 +588,10 @@ async def test_energy_and_flow_use_native_values_and_restore(tmp_path, monkeypat
             "realm_target": {"value": ["B"]},
             "auto_close_game": {"value": []},
         },
-        "OneDragonDefaultSteps": {"step_dig": {"value": "true"}},
+        "OneDragonDefaultSteps": {
+            "step_dig": {"value": "true"},
+            "step_energy_allocation": {"value": "true"},
+        },
         "OneDragonEnergyAllocation": {
             "items": {"value": items},
             "double_priority": {"value": "true"},
@@ -600,7 +604,7 @@ async def test_energy_and_flow_use_native_values_and_restore(tmp_path, monkeypat
     }
     choices = {
         "realm_target": ["A", "B"],
-        "monster_target": ["M"],
+        "monster_target": ["M", "无畏心芒"],
         "bless_target": ["B"],
         "jihua_target": ["C"],
     }
@@ -621,6 +625,90 @@ async def test_energy_and_flow_use_native_values_and_restore(tmp_path, monkeypat
     ]
     original = json.dumps(template).encode()
     surface.config_path.write_bytes(original)
+    return surface, items, original
+
+
+@pytest.mark.parametrize(
+    "bad_item",
+    [
+        {"id": " weekly "},  # 上游去空格后与周本冲突，整份清单会被替换为默认值。
+        {"id": " "},
+        {"type": []},
+        {"target": "gone"},
+        {"count": True},
+        {"count": 0},
+        {"count": 100},
+        {"enabled": "false"},
+        {"type": "monster", "target": "无畏心芒", "count": 4},
+    ],
+)
+def test_invalid_energy_plan_never_reaches_disk(energy_config, bad_item):
+    surface, items, original = energy_config
+    items.append(
+        {
+            "id": "extra",
+            "enabled": True,
+            "type": "material",
+            "target": "C",
+            "count": 1,
+            **bad_item,
+        }
+    )
+    with pytest.raises(ValueError):
+        surface.materialize_overrides(
+            {}, {"OneDragonEnergyAllocation.items": items}, run_all_accounts=False
+        )
+    assert surface.config_path.read_bytes() == original
+    assert not surface.has_pending_overlay()
+
+
+@pytest.mark.parametrize(
+    "field, value",
+    [
+        ("double_priority", "false"),
+        ("default_monster", "removed"),
+        ("default_bless", None),
+        ("material_cost", "removed"),
+    ],
+)
+def test_invalid_energy_override_rejected_even_if_disabled(energy_config, field, value):
+    surface, _, original = energy_config
+    with pytest.raises(ValueError):
+        surface.materialize_overrides(
+            {"step_energy_allocation": False},
+            {f"OneDragonEnergyAllocation.{field}": value},
+            run_all_accounts=False,
+        )
+    assert surface.config_path.read_bytes() == original
+    assert not surface.has_pending_overlay()
+
+
+def test_energy_toggle_string_does_not_enable_a_disabled_step(energy_config):
+    surface, _, original = energy_config
+    with pytest.raises(ValueError):
+        surface.materialize_overrides(
+            {"step_energy_allocation": "false"}, {}, run_all_accounts=False
+        )
+    assert surface.config_path.read_bytes() == original
+    assert not surface.has_pending_overlay()
+
+
+def test_invalid_native_ids_are_rejected_in_catalog(energy_config):
+    surface, items, original = energy_config
+    data = json.loads(original)
+    items.extend([dict(items[1], id="run"), dict(items[1], id="run ")])
+    data["OneDragonEnergyAllocation"]["items"]["value"] = items
+    surface.config_path.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="ID"):
+        surface.read_catalog()
+
+
+async def test_energy_and_flow_use_native_values_and_restore(
+    energy_config, monkeypatch
+):
+    from whimbox_adapter.tools import upstream
+
+    surface, items, original = energy_config
     catalog = surface.read_catalog()
     assert not catalog.steps[0].enabled
     assert not catalog.options
@@ -659,7 +747,8 @@ async def test_energy_and_flow_use_native_values_and_restore(tmp_path, monkeypat
     await surface.restore_pending_overlay()
     assert surface.config_path.read_bytes() == original
     items[0]["target"] = ["gone"]
-    with pytest.raises(ValueError, match="周本"):
+    with pytest.raises(ValueError) as error:
         surface.materialize_overrides({}, overrides, run_all_accounts=False)
+    assert str(error.value) == upstream.messages()["energy.invalidWeekly"]
     assert surface.config_path.read_bytes() == original
     assert not surface.has_pending_overlay()

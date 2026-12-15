@@ -25,10 +25,12 @@
 邮件/网页正文（模板 ``general_statistics.html`` 的 ``result_block_body`` 区块）。
 """
 
+from html import escape
+
 import auto_mas_core.host.core_notify_templates as _notification_template
-from auto_mas_core.host.core_notify_task_content import user_statistics_text
 from auto_mas_core.host.models_notification import NotificationSummary, NotifyPayload
 
+from whimbox_adapter.localization import current_language, messages
 from whimbox_adapter.tools.marker import WHIMBOX_RESULT_BLOCK_HEAD
 
 
@@ -36,7 +38,16 @@ def build_statistics_payload(*, title: str, message: dict) -> NotifyPayload:
     """构造专项统计正文，投递由注入的通知服务负责。"""
 
     # 简略版（所有渠道的兜底）：仅 4 字段汇总
-    message_text = user_statistics_text(message)
+    labels = messages()
+    message_text = "\n".join(
+        f"{labels[key]}: {message[field]}"
+        for key, field in (
+            ("user.config.info.name.label", "user_info"),
+            ("report.start", "start_time"),
+            ("report.end", "end_time"),
+            ("report.result", "user_result"),
+        )
+    )
     # 完整版：4 字段 + 上游结果块原文透传（含各步 ✅/⏭️/❌ 与多账号分组）
     result_block = str(message.get("result_block") or "")
     result_text = f"\n\n{result_block}" if result_block else ""
@@ -45,7 +56,7 @@ def build_statistics_payload(*, title: str, message: dict) -> NotifyPayload:
         f"· {note}" for note in (message.get("failure_notes") or [])
     )
     notes_text = (
-        f"\n\n未完成原因（上游提示原文）：\n{failure_notes_text}"
+        f"\n\n{labels['report.reasons']}\n{failure_notes_text}"
         if failure_notes_text
         else ""
     )
@@ -58,8 +69,13 @@ def build_statistics_payload(*, title: str, message: dict) -> NotifyPayload:
         ).strip(),
         "failure_notes_text": failure_notes_text,
     }
-    message_html = _notification_template.deferred_notification_template(
-        "general_statistics.html", render_data
+    # dev3 通用 HTML 模板的标题固定为简中。其余语言使用转义后的同一份完整正文。
+    message_html = (
+        _notification_template.deferred_notification_template(
+            "general_statistics.html", render_data
+        )
+        if current_language() == "zh-CN"
+        else '<div style="white-space:pre-wrap">' + escape(message_text_full) + "</div>"
     )
 
     # 完整正文与短摘要同时保留，宿主再按渠道能力选择表达。

@@ -146,6 +146,20 @@ async def test_public_crud_restore_and_plugin_capabilities(
         uid = added["userId"]
         user = scripts[sid].users[uid]
         user.Task.Tasks = '{"daily":true}'
+        user.Task.Options = json.dumps(
+            {
+                "OneDragonPreCustomSteps.items": [
+                    {
+                        "id": "custom1",
+                        "type": "macro",
+                        "script_name": "原名",
+                        "enabled": False,
+                    }
+                ]
+            }
+        )
+        prefs = Config.config_path / "frontend_config.json"
+        prefs.write_text('{"language":"zh-CN"}', encoding="utf-8")
         await user.commit()
         prefix = "/api/plugin/whimbox_adapter/backup"
         context = {"scriptId": sid, "userId": uid, "target": "mas"}
@@ -154,6 +168,15 @@ async def test_public_crud_restore_and_plugin_capabilities(
         user.Task.Tasks = "{}"
         await user.commit()
         selected = {**context, "time": saved["time"]}
+        # 预览使用当前语言，不把归档时的文案当作脚本名或实际配置。
+        prefs.write_text('{"language": "de-DE"}', encoding="utf-8")
+        preview = (await client.get(prefix + "/preview", params=selected)).json()
+        assert preview["code"] == 200, preview
+        sections = {s["name"]: s for s in preview["data"]["sections"]}
+        assert sections["steps"]["rows"] == [{"key": "daily", "value": "Ein"}]
+        assert sections["options"]["rows"] == [
+            {"key": "Vor der Routine", "value": "原名 (aus)"}
+        ]
         ticket = await scripts[sid].lock_s()
         try:
             assert (await client.post(prefix + "/restore", json=selected)).json()[

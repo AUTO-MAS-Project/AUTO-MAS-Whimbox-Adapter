@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from copy import deepcopy
 from dataclasses import asdict
-from datetime import datetime, tzinfo
+from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal, cast
 
@@ -45,29 +45,38 @@ from auto_mas_core.host.utils import constants as _utils_constants
 from pydantic import Field, model_validator
 
 from .desktop_session import DesktopSessionRunFields
+from .localization import messages
 
 
 # 专项自行生成账号标签，不依赖宿主私有展示函数。
-def _tag_notes(config: Any) -> dict:
+def _tag_notes(config: Any, labels: dict[str, str]) -> dict:
     """备注标签。"""
     notes = config.info.notes
+    if notes == "无":
+        notes = labels["preview.none"]
     return {
-        "text": (f"备注：{notes}" if len(notes) <= 20 else f"备注：{notes[:20]}..."),
+        "text": labels["tags.notes"].format(
+            notes=notes if len(notes) <= 20 else notes[:20] + "..."
+        ),
         "color": "default",
     }
 
 
-def _tag_proxy(config: Any, label: str = "日常", tz: tzinfo = UTC4) -> dict:
-    """上次代理标签（默认使用东4区时间，tz 为游戏日时区），label 区分日常/任务文案。"""
+def _tag_proxy(config: Any, labels: dict[str, str]) -> dict:
+    """按游戏日时区统计今日代理次数。"""
     if (
-        config.Data.LastProxyDate.astimezone(tz).date() == datetime.now(tz=tz).date()
+        config.Data.LastProxyDate.astimezone(UTC4).date()
+        == datetime.now(tz=UTC4).date()
         and config.Data.ProxyTimes > 0
     ):
-        return {"text": f"{label}：已代理{config.Data.ProxyTimes}次", "color": "green"}
-    return {"text": f"{label}：未代理", "color": "orange"}
+        return {
+            "text": labels["tags.runs"].format(count=config.Data.ProxyTimes),
+            "color": "green",
+        }
+    return {"text": labels["tags.pending"], "color": "orange"}
 
 
-def _tag_remained_days(config: Any) -> dict:
+def _tag_remained_days(config: Any, labels: dict[str, str]) -> dict:
     """剩余天数标签。"""
     remained_day = config.info.remained_day
     if remained_day == -1:
@@ -84,7 +93,9 @@ def _tag_remained_days(config: Any) -> dict:
         tag_color = "green"
     return {
         "text": (
-            f"剩余天数：{remained_day}天" if remained_day >= 0 else "剩余天数：无期限"
+            labels["tags.days"].format(days=remained_day)
+            if remained_day >= 0
+            else labels["tags.unlimited"]
         ),
         "color": tag_color,
     }
@@ -267,11 +278,12 @@ class WhimboxUserConfig(UserEntry):
 
     def getTags(self) -> list[dict[str, str]]:
         """生成奇想盒账号标签列表"""
-        tags = []
-        tags.append(_tag_proxy(self, "任务"))
-        tags.append(_tag_remained_days(self))
-        tags.append(_tag_notes(self))
-        return tags
+        labels = messages()
+        return [
+            _tag_proxy(self, labels),
+            _tag_remained_days(self, labels),
+            _tag_notes(self, labels),
+        ]
 
     @virtual_field("info.tags")
     def compute_tags(self) -> list[TagItem]:
@@ -321,7 +333,7 @@ class WhimboxConfig(ScriptEntry):
 
         path = cast(Path | None, event.value)
         if path is not None and not (path / APP_EXE_NAME).is_file():
-            raise ValueError(f"所选目录中没有 {APP_EXE_NAME}")
+            raise ValueError(messages()["install.missing"].format(exe=APP_EXE_NAME))
 
     class RunFields(DesktopSessionRunFields):
         HardTimeLimit: Annotated[int, Field(ge=1, le=9999), none_as(1)] = Field(
