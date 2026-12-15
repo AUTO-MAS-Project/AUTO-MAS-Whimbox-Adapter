@@ -44,7 +44,6 @@ from auto_mas_core.host.utils import UTC4
 from auto_mas_core.host.utils import constants as _utils_constants
 from pydantic import Field, model_validator
 
-from .desktop_session import DesktopSessionRunFields
 from .localization import messages
 
 
@@ -335,7 +334,7 @@ class WhimboxConfig(ScriptEntry):
         if path is not None and not (path / APP_EXE_NAME).is_file():
             raise ValueError(messages()["install.missing"].format(exe=APP_EXE_NAME))
 
-    class RunFields(DesktopSessionRunFields):
+    class RunFields(ConfigGroup):
         HardTimeLimit: Annotated[int, Field(ge=1, le=9999), none_as(1)] = Field(
             default_factory=lambda: 120,
             description="单账号运行总时限（分钟），包含等待和全部重试",

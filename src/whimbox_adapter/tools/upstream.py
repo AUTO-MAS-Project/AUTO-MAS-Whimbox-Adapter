@@ -720,8 +720,15 @@ class WheelAssetsConfigSurface:
         return self._overlay_journal.exists()
 
     async def _assert_overlay_writer_stopped(self) -> None:
+        # 配置文件跨会话共享；这里只查占用，不扩大启动器的终止范围。
         for executable in (APP_EXE_NAME, REL_PYTHON_EXE):
-            if not await process_tools.is_process_stopped(self.root_path / executable):
+            if not await process_tools.is_process_stopped(
+                self.root_path / executable, all_sessions=True
+            ):
+                logger.warning(
+                    f"无法确认奇想盒安装无跨会话占用，已延后恢复共享配置并保留恢复记录: "
+                    f"{self.root_path / executable}"
+                )
                 raise script_install.InstallUnsafeError(
                     messages()["configError.pending"]
                 )

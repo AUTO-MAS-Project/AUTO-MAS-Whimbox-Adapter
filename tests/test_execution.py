@@ -2,11 +2,7 @@
 
 import asyncio
 import json
-import os
-import shutil
-import subprocess
 from datetime import datetime
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -494,69 +490,63 @@ async def test_failed_restore_blocks_reuse_until_recovered(
         await next_run.finish()
 
 
-@pytest.mark.skipif(os.name != "nt", reason="Windows desktop process scope")
-@pytest.mark.asyncio
-async def test_desktop_cleanup_preserves_another_process_using_the_installation(
-    tmp_path,
+@pytest.mark.parametrize(
+    "executable", ["whimbox_app.exe", "python-embedded/python.exe"]
+)
+async def test_cross_session_occupancy_defers_restore_without_terminating_other_session(
+    tmp_path, monkeypatch, executable
 ):
-    from app.utils.common.process.session import (
-        DesktopProcessTarget,
-        desktop_process_target,
-    )
+    from app.utils.common.process import operations, session
 
-    from whimbox_adapter.tools import launcher
+    from whimbox_adapter.tools import launcher, upstream
 
-    exe = tmp_path / launcher.REL_PYTHON_EXE
-    exe.parent.mkdir(parents=True)
-    shutil.copy2(Path(os.environ["SystemRoot"]) / "System32/ping.exe", exe)
-    process = subprocess.Popen(
-        [exe, "-t", "127.0.0.1"],
-        stdout=subprocess.DEVNULL,
-        creationflags=subprocess.CREATE_NO_WINDOW,
-    )
-    token = desktop_process_target.set(DesktopProcessTarget(99, tmp_path, tmp_path))
-    try:
-        assert process.pid in launcher.find_upstream_pids(tmp_path)
-        manager = AsyncMock()
-        with pytest.raises(launcher.ProcessCleanupUnconfirmed):
-            await launcher.stop_installation_processes(manager, tmp_path, exe)
-        assert process.poll() is None
-    finally:
-        desktop_process_target.reset(token)
-        process.kill()
-        await asyncio.to_thread(process.wait, 5)
+    root = tmp_path / "whimbox"
+    surface = upstream.WheelAssetsConfigSurface(root)
+    surface.config_path.parent.mkdir(parents=True)
+    baseline = b'{"OneDragon":{"auto_close_game":{"value":"false"}}}'
+    surface.config_path.write_bytes(baseline)
+    monkeypatch.setattr(surface, "_read_template_only", lambda: json.loads(baseline))
+    surface.materialize_overrides({}, {}, run_all_accounts=False)
 
+    # This installation is still open in the main desktop, not the worker session.
+    parent_pid = 8201
+    parent_exe = root / executable
+    candidate = SimpleNamespace(pid=parent_pid)
+    candidates = [(candidate, {"name": parent_exe.name, "exe": str(parent_exe)})]
+    monkeypatch.setattr(operations, "iter_process_info", lambda _: iter(candidates))
+    monkeypatch.setattr(operations, "restricted_session", lambda: 2)
+    monkeypatch.setattr(session, "process_session", lambda pid: {parent_pid: 1}[pid])
+    kill_by_pid = AsyncMock(return_value=True)
+    monkeypatch.setattr(operations, "kill_process_by_pid", kill_by_pid)
 
-@pytest.mark.skipif(os.name != "nt", reason="Windows desktop process scope")
-@pytest.mark.asyncio
-async def test_backend_exit_is_visible_while_game_is_still_retained(
-    tmp_path, monkeypatch
-):
-    from app.utils.common.process.session import (
-        DesktopProcessTarget,
-        desktop_process_target,
-    )
+    # Use the actual launcher cleanup for the worker's tracked process, without
+    # starting an OS process. Only the following shared-config check is unscoped.
+    embedded = launcher.EmbeddedPythonLauncher(root, use_admin=False)
+    monkeypatch.setattr(embedded.process_manager, "open_process", AsyncMock())
+    monkeypatch.setattr(embedded.process_manager, "kill", AsyncMock())
+    await embedded.spawn()
+    await embedded.terminate()
+    assert await launcher.process_tools.is_process_stopped(parent_exe)
 
-    from whimbox_adapter.tools.launcher import EmbeddedPythonLauncher
+    edited = b'{"saved_by_other_session":true}'
+    surface.config_path.write_bytes(edited)
+    journal = surface._overlay_journal.read_bytes()
+    with pytest.raises(script_install.InstallUnsafeError) as blocked:
+        await surface.restore_pending_overlay(finishing_run=True)
+    assert str(blocked.value) == upstream.messages()["configError.pending"]
+    assert surface.config_path.read_bytes() == edited
+    assert surface._overlay_journal.read_bytes() == journal
+    kill_by_pid.assert_not_awaited()
 
-    launcher = EmbeddedPythonLauncher(tmp_path, use_admin=False)
-    desktop = SimpleNamespace(
-        running=True, returncode=None, owned=True, stop=AsyncMock()
-    )
-    monkeypatch.setattr(
-        "app.utils.windows.desktop_session.process_runner.launch_desktop_process",
-        AsyncMock(return_value=desktop),
-    )
-    token = desktop_process_target.set(DesktopProcessTarget(7, tmp_path, tmp_path))
-    try:
-        await launcher.spawn()
-        assert await launcher.is_running()
-        desktop.returncode = 1
-        assert not await launcher.is_running()
-        await launcher.terminate()
-        desktop.stop.assert_awaited()
-    finally:
-        desktop_process_target.reset(token)
+    # A same-name process from a different installation must not block restore.
+    different_exe = tmp_path / "other-install" / executable
+    candidates[:] = [
+        (candidate, {"name": different_exe.name, "exe": str(different_exe)})
+    ]
+    await surface.restore_pending_overlay(finishing_run=True)
+    assert surface.config_path.read_bytes() == baseline
+    assert not surface.has_pending_overlay()
+    kill_by_pid.assert_not_awaited()
 
 
 @pytest.fixture
