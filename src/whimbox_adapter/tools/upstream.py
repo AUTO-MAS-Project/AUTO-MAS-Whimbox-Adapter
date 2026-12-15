@@ -18,22 +18,9 @@
 
 """IUpstreamConfigSurface 默认实现：上游安装目录三件套 + config.json 面。
 
-黑箱边界（值经手、语义不过手）：
-- 目录（步骤/字段/值域）从上游三件套**机械转换**——display=模板 description、
-  枚举=setting_options/material 原文，MAS 发版永不管理字段定义；
-- 物化写入键集派生自当前模板键集（上游加载时会删除模板外未知键，派生键集
-  天然落在白名单内）；值按模板默认值类型回写（布尔字符串语义归一）；
-- 快照/还原走通用 ``app/utils/config_archive.py`` 文件级原语，单一归档池。
-
-上游事实（nikkigallery/Whimbox v3.0.5 源码）：
-- 三件套随 wheel 分发于 ``site-packages/whimbox/assets/``：
-  ``default_config.json``（9 节 60+ 键，叶子形如 {value, description}）、
-  ``setting_options.json``（7 键值域枚举）、``material.json``（169 材料）；
-- ``configs/config.json`` 相对安装根，加载时合并新增默认键、删除未知键
-  （config/config.py:60-92）——写入方只能写模板中已存在的键；
-- 布尔语义键的 value 存字符串 ``"true"/"false"``（get_bool 判真集合
-  ``'true','1','yes','on'``）；``ability_plan`` 为 int，
-  ``realm_target``/``mira_crown_award_target`` 为原生 list。
+从安装目录读取模板、候选项和材料。新版一条龙的体力清单来自用户的
+configs/config.json，beta.1 按原顺序展开为可编辑字段。账号只保存覆盖项，
+执行时写入临时配置，再通过恢复记录还原原始字节。
 """
 
 from __future__ import annotations
@@ -54,6 +41,14 @@ from whimbox_adapter.contracts import (
     WhimboxCatalog,
     WhimboxOptionDecl,
     WhimboxTaskDecl,
+)
+
+from .energy import (
+    ENERGY,
+    SINGLE_DEFAULTS,
+    account_energy_options,
+    energy_options,
+    native_value,
 )
 
 atomic_write = _utils_io.atomic_write
@@ -82,7 +77,7 @@ OPTIONS_SECTION = "OneDragon"
 # 上游 OneDragon 节中不由目录动态托管的键（MAS 静态字段物化或 app 专属）：
 #   auto_start       仅 app 拉起场景消费，无头 CLI 不需要，MAS 永不写入；
 #   change_account   由静态字段 OneDragon.IfRunAllAccounts 物化；
-#   auto_close_game  由适配层恒物化为 true（关闭游戏是后续脚本流程的前提，不设开关）。
+#   auto_close_game  由适配层写为关闭游戏动作（关闭游戏是后续脚本流程的前提，不设开关）。
 _UNMANAGED_ONE_DRAGON_KEYS = frozenset(
     {"auto_start", "change_account", "auto_close_game"}
 )
@@ -95,24 +90,16 @@ _TRUE_STRINGS = ("true", "1", "yes", "on")
 
 
 def parse_override_map(raw: object) -> dict:
-    """把覆盖集 JSON（字符串或已解对象）安全解为 dict（损坏按空集）。
-
-    覆盖集以 map 为最小语义单元（单键粒度无意义），损坏值按空集处理而不抛错：
-    读侧（物化、展示快照）遇到坏值走「没有覆盖」，不该被它拦下。这是 MAS 侧
-    自己的存储（非上游文件），但静默丢配置同样不可接受——损坏必须留痕。
-    """
-
+    """空白表示无覆盖；损坏的账号选择不能静默退回原生目标。"""
     if isinstance(raw, dict):
         return raw
-    try:
-        data = json.loads(str(raw or "{}"))
-    except json.JSONDecodeError:
-        logger.warning(f"奇想盒覆盖集 JSON 损坏，按空集处理: {str(raw)[:200]}")
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
         return {}
-    if not isinstance(data, dict):
-        logger.warning(f"奇想盒覆盖集 JSON 非映射，按空集处理: {str(raw)[:200]}")
-        return {}
-    return data
+    if isinstance(raw, str):
+        data = json.loads(raw)
+        if isinstance(data, dict):
+            return data
+    raise ValueError("奇想盒账号覆盖必须是 JSON 对象")
 
 
 def _is_bool_string_template(default: object) -> bool:
@@ -183,9 +170,6 @@ class WheelAssetsConfigSurface:
         self.assets_dir = self.root_path / REL_SITE_PACKAGES / REL_ASSETS_DIR
         self.config_path = self.root_path / REL_CONFIG_FILE
         self._overlay_journal = self.config_path.with_name(".mas-overlay-recovery")
-        # 目录缓存：同一实例内重复读取命中（三件套共几十 KB）；surface 由调用方
-        # 逐次新建（API 每次请求、每账号轮次），跨请求不共享此缓存
-        self._catalog_cache: tuple[tuple, WhimboxCatalog] | None = None
 
     # ── 安装哨兵 ───────────────────────────────────────────────────────
 
@@ -240,29 +224,16 @@ class WheelAssetsConfigSurface:
         except (OSError, json.JSONDecodeError) as e:
             logger.warning(f"读取奇想盒配置三件套失败: {e}")
             return None
+        if not all(
+            isinstance(item, dict) for item in (template, setting_options, material)
+        ):
+            return None
         return template, setting_options, material
 
-    def _assets_fingerprint(self) -> tuple | None:
-        """三件套的 (mtime_ns, size) 指纹；文件不可读返回 None。"""
-
-        stamp = []
-        for name in (TEMPLATE_FILE, SETTING_OPTIONS_FILE, MATERIAL_FILE):
-            try:
-                stat = (self.assets_dir / name).stat()
-            except OSError:
-                return None
-            stamp.append((name, stat.st_mtime_ns, stat.st_size))
-        return tuple(stamp)
-
     def read_catalog(self) -> WhimboxCatalog:
-        """读取任务目录：步骤开关 + 参数字段（上游三件套机械转换，mtime 缓存）。"""
-
-        fingerprint = self._assets_fingerprint()
-        if self._catalog_cache is not None and self._catalog_cache[0] == fingerprint:
-            return self._catalog_cache[1]
-
+        """beta.1 只读扁平目录。每次打开都要看到用户刚在奇想盒保存的配置。"""
         assets = self._read_assets()
-        if assets is None or fingerprint is None:
+        if assets is None:
             # 三件套不可读属内容损坏：响亮失败（不静默返回空目录），由 API 层
             # 转成可操作报错——空目录会把「读不到」伪装成「上游没有这些字段」，
             # 用户在编辑页看不出是坏了。
@@ -272,6 +243,15 @@ class WheelAssetsConfigSurface:
             )
 
         template, setting_options, material = assets
+        if self.has_pending_overlay():
+            original = _utils_io.read_dict_file(self._overlay_journal, format=".json")[
+                "original"
+            ]
+            config = json.loads(b64decode(original, validate=True)) if original else {}
+        else:
+            config = _utils_io.read_dict_file(self.config_path)
+        if not isinstance(config, dict):
+            raise ValueError("奇想盒配置根节点必须为对象")
 
         steps = []
         for key, item in (template.get(STEPS_SECTION) or {}).items():
@@ -294,9 +274,11 @@ class WheelAssetsConfigSurface:
             )
         )
 
-        options = []
+        options = energy_options(config, template, setting_options, material)
         for key, item in (template.get(OPTIONS_SECTION) or {}).items():
             if key in _UNMANAGED_ONE_DRAGON_KEYS or not isinstance(item, dict):
+                continue
+            if ENERGY in template and key in SINGLE_DEFAULTS:
                 continue
             default = item.get("value")
             if key in _MATERIAL_DOMAIN_KEYS:
@@ -308,10 +290,13 @@ class WheelAssetsConfigSurface:
                     if isinstance(raw_domain, list)
                     else ()
                 )
-            normalized_default: object = (
-                _normalize_bool(default)
-                if _is_bool_string_template(default)
+            value = (
+                native_value(config, template, OPTIONS_SECTION, key)
+                if ENERGY in template
                 else default
+            )
+            normalized_default = (
+                _normalize_bool(value) if _is_bool_string_template(default) else value
             )
             options.append(
                 WhimboxOptionDecl(
@@ -329,7 +314,6 @@ class WheelAssetsConfigSurface:
             options=tuple(options),
             upstream_version=self.upstream_version(),
         )
-        self._catalog_cache = (fingerprint, catalog)
         return catalog
 
     # ── config.json 读取/物化（透传：值经手、语义不过手） ──────────────
@@ -414,14 +398,28 @@ class WheelAssetsConfigSurface:
         if template is None:
             raise RuntimeError("奇想盒配置模板不可读，请先完整运行一次奇想盒 app")
 
-        config = self._load_current_config(template)
+        config = (
+            _utils_io.read_dict_file(self.config_path)
+            if ENERGY in template
+            else self._load_current_config(template)
+        )
+        if ENERGY in template:
+            assets = self._read_assets()
+            if assets is None:
+                raise ValueError("奇想盒体力分配选项不可读")
+            if assets[0] != template:
+                raise ValueError("奇想盒模板已更新，请重新打开任务配置")
+            edits = account_energy_options(tasks or {}, options or {})
+            energy_options(config, template, assets[1], assets[2], edits)
 
         step_keys = {
             key for key in (template.get(STEPS_SECTION) or {}) if isinstance(key, str)
         }
         for key, value in (tasks or {}).items():
             if key in step_keys:
-                self._write_item(config, template, STEPS_SECTION, key, bool(value))
+                if not isinstance(value, bool):
+                    raise ValueError(f"步骤开关 {key} 不是布尔值")
+                self._write_item(config, template, STEPS_SECTION, key, value)
 
         option_keys = {
             key
@@ -429,11 +427,13 @@ class WheelAssetsConfigSurface:
             if isinstance(key, str) and key not in _UNMANAGED_ONE_DRAGON_KEYS
         }
         for key, value in (options or {}).items():
-            if key in option_keys:
+            if key in option_keys and not (
+                ENERGY in template and key in SINGLE_DEFAULTS
+            ):
                 self._write_item(config, template, OPTIONS_SECTION, key, value)
 
         # 静态语义字段落两个流程级开关（模板键集过滤同款白名单）；
-        # auto_close_game 恒为 true——关闭游戏是后续脚本流程的前提，不设用户开关
+        # 新版改用结束动作列表。只关闭游戏，关机等操作交由 MAS 管理。
         if "change_account" in (template.get(OPTIONS_SECTION) or {}):
             self._write_item(
                 config, template, OPTIONS_SECTION, "change_account", run_all_accounts
@@ -444,7 +444,11 @@ class WheelAssetsConfigSurface:
                 template,
                 OPTIONS_SECTION,
                 "auto_close_game",
-                True,
+                ["关闭游戏"]
+                if isinstance(
+                    template[OPTIONS_SECTION]["auto_close_game"]["value"], list
+                )
+                else True,
             )
 
         # 恢复记录先落盘，避免异常退出后把临时覆盖误当作原生配置。

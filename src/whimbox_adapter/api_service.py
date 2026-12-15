@@ -23,6 +23,7 @@ from auto_mas_core.host.core import Config
 
 from whimbox_adapter.config import WhimboxConfig as RuntimeWhimboxConfig
 from whimbox_adapter.contracts import WhimboxCatalog
+from whimbox_adapter.task_layout import panel_catalog
 from whimbox_adapter.tools.upstream import WheelAssetsConfigSurface
 
 
@@ -45,4 +46,4 @@ def read_task_catalog(script_id: str) -> WhimboxCatalog:
     install_error = surface.check_install()
     if install_error:
         raise WhimboxInstallError(install_error)
-    return surface.read_catalog()
+    return panel_catalog(surface.read_catalog())

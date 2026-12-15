@@ -4,15 +4,12 @@ import json
 import subprocess
 from pathlib import Path
 
-from app.api import plugin_router
-from app.api._config_editors import config_detail_ui
+import pytest
 from app.config import ConfigCollection, config_manager
 from app.core import Config, Plugin
 from app.core.i18n import I18nManager
 from app.models.config import PluginRecord, PluginRegistryCollection
-from app.models.schema import DeclarativeBlockOut, HostBlockOut, PluginBlockOut
 from app.plugin.calls import CallGate
-from app.plugin.frontend import MountedFrontend
 from app.plugin.http import HttpRegistry
 from app.plugin.types import PluginState
 from fastapi import FastAPI
@@ -38,6 +35,12 @@ UI = PACKAGE / "ui"
 
 
 async def test_blocks_catalog_and_mounted_assets(monkeypatch, tmp_path_factory):
+    pytest.importorskip("app.api._config_editors", reason="beta.1 使用宿主内置任务页")
+    from app.api import plugin_router
+    from app.api._config_editors import config_detail_ui
+    from app.models.schema import DeclarativeBlockOut, HostBlockOut, PluginBlockOut
+    from app.plugin.frontend import MountedFrontend
+
     scripts = ConfigCollection.build([WhimboxConfig])
     await scripts.activate()
     monkeypatch.setattr(Config, "ScriptConfig", scripts)
@@ -153,7 +156,10 @@ async def test_blocks_catalog_and_mounted_assets(monkeypatch, tmp_path_factory):
 async def test_panel_javascript_and_catalog_alignment():
     subprocess.run(["node", "--check", str(UI / "tasks.js")], check=True)
     manager = I18nManager(Config.resource_path / "i18n")
-    manager.set_package_roots({"whimbox_adapter": PACKAGE})
+    if hasattr(manager, "set_package_roots"):
+        manager.set_package_roots({"whimbox_adapter": PACKAGE})
+    else:
+        manager.set_plugin_sources({"whimbox_adapter": PACKAGE / "i18n"})
     catalogs = []
     for locale in ("zh-CN", "en-US", "ja-JP"):
         catalog = json.loads(

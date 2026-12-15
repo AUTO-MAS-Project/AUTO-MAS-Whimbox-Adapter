@@ -239,7 +239,7 @@ class AutoProxyTask(AutoProxyWorker):
         tasks = parse_override_map(self.cur_user_config.Task.Tasks)
         options = parse_override_map(self.cur_user_config.Task.Options)
         self.config_surface.materialize_overrides(
-            {str(k): bool(v) for k, v in tasks.items()},
+            tasks,
             options,
             run_all_accounts=bool(self.cur_user_config.OneDragon.IfRunAllAccounts),
         )
