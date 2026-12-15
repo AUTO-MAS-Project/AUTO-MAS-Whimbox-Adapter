@@ -557,3 +557,109 @@ async def test_backend_exit_is_visible_while_game_is_still_retained(
         desktop.stop.assert_awaited()
     finally:
         desktop_process_target.reset(token)
+
+
+async def test_energy_and_flow_use_native_values_and_restore(tmp_path, monkeypatch):
+    from whimbox_adapter.tools import upstream
+
+    surface = upstream.WheelAssetsConfigSurface(tmp_path)
+    surface.assets_dir.mkdir(parents=True)
+    surface.config_path.parent.mkdir()
+    items = [
+        {
+            "id": "weekly",
+            "type": "weekly",
+            "target": ["A"],
+            "enabled": True,
+            "count": 1,
+        },
+        {
+            "id": "monster",
+            "type": "monster",
+            "target": "M",
+            "enabled": True,
+            "count": 1,
+        },
+        {"id": "zhaoxi", "type": "zhaoxi", "target": "", "enabled": True, "count": 1},
+    ]
+    template = {
+        "OneDragon": {
+            "realm_target": {"value": ["B"]},
+            "auto_close_game": {"value": []},
+        },
+        "OneDragonDefaultSteps": {"step_dig": {"value": "true"}},
+        "OneDragonEnergyAllocation": {
+            "items": {"value": items},
+            "double_priority": {"value": "true"},
+            "material_cost": {"value": "most"},
+            "default_monster": {"value": "M"},
+            "default_bless": {"value": "B"},
+        },
+        "OneDragonCustomSteps": {"items": {"value": []}},
+        "OneDragonPostCustomSteps": {"items": {"value": []}},
+    }
+    choices = {
+        "realm_target": ["A", "B"],
+        "monster_target": ["M"],
+        "bless_target": ["B"],
+        "jihua_target": ["C"],
+    }
+    for file, data in (
+        ("default_config.json", template),
+        ("setting_options.json", choices),
+        ("material.json", {}),
+    ):
+        (surface.assets_dir / file).write_text(json.dumps(data))
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "demo.json").write_text(
+        json.dumps({"info": {"name": "macro-A", "type": "宏"}})
+    )
+    items[0]["target"] = ["B"]
+    template["OneDragonDefaultSteps"]["step_dig"]["value"] = "false"
+    template["OneDragonCustomSteps"]["items"]["value"] = [
+        {"id": "old", "type": "macro", "script_name": "old", "enabled": True}
+    ]
+    original = json.dumps(template).encode()
+    surface.config_path.write_bytes(original)
+    catalog = surface.read_catalog()
+    assert not catalog.steps[0].enabled
+    assert not catalog.options
+    assert catalog.energy["values"]["items"][0]["target"] == ["B"]
+    assert catalog.scripts["macro"] == ["macro-A"]
+    flow = [
+        {"id": "custom1", "type": "macro", "script_name": "macro-A", "enabled": True}
+    ]
+    items[0]["enabled"] = False
+    overrides = {
+        "OneDragonEnergyAllocation.items": items,
+        "OneDragonEnergyAllocation.double_priority": False,
+        "OneDragonPostCustomSteps.items": flow,
+    }
+    surface.materialize_overrides({}, overrides, run_all_accounts=False)
+    actual = json.loads(surface.config_path.read_bytes())
+    assert actual["OneDragonEnergyAllocation"]["items"]["value"] == items
+    assert actual["OneDragonEnergyAllocation"]["double_priority"]["value"] == "false"
+    assert actual["OneDragonPostCustomSteps"]["items"]["value"] == flow
+    assert actual["OneDragon"]["auto_close_game"]["value"] == ["关闭游戏"]
+    assert surface.read_catalog().energy["values"]["items"][0]["enabled"]
+    monkeypatch.setattr(
+        upstream.process_tools, "is_process_stopped", AsyncMock(return_value=True)
+    )
+    await surface.restore_pending_overlay()
+    assert surface.config_path.read_bytes() == original
+    surface.materialize_overrides(
+        {}, {"OneDragonPostCustomSteps.items": []}, run_all_accounts=False
+    )
+    assert (
+        json.loads(surface.config_path.read_bytes())["OneDragonCustomSteps"]["items"][
+            "value"
+        ]
+        == []
+    )
+    await surface.restore_pending_overlay()
+    assert surface.config_path.read_bytes() == original
+    items[0]["target"] = ["gone"]
+    with pytest.raises(ValueError, match="周本"):
+        surface.materialize_overrides({}, overrides, run_all_accounts=False)
+    assert surface.config_path.read_bytes() == original
+    assert not surface.has_pending_overlay()

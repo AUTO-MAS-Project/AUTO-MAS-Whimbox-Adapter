@@ -229,7 +229,7 @@ class WhimboxUserConfig(UserEntry):
     class TaskFields(ConfigGroup):
         Options: Annotated[JsonDictString, ui(widget="textarea")] = Field(
             default_factory=lambda: "{ }",
-            description="目标/参数覆盖集：JSON map {键: 值}，键集来自任务目录 （上游 OneDragon 节托管字段），只存用户显式选择的值",
+            description="目标/参数覆盖集：JSON map {键: 值}，常规参数用原键，体力和自定义步骤用节名.键名，只存显式覆盖",
         )
 
         Tasks: Annotated[JsonDictString, ui(widget="textarea")] = Field(
@@ -254,7 +254,14 @@ class WhimboxUserConfig(UserEntry):
             return None
         try:
             catalog = read_task_catalog(str(script.uid))
-        except (AttributeError, OSError, RuntimeError, TypeError, ValueError) as error:
+        except (
+            AttributeError,
+            KeyError,
+            OSError,
+            RuntimeError,
+            TypeError,
+            ValueError,
+        ) as error:
             return json.dumps({"error": str(error)}, ensure_ascii=False)
         return json.dumps(asdict(catalog), ensure_ascii=False)
 

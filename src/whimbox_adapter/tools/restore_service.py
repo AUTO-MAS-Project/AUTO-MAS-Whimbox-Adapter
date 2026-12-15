@@ -148,16 +148,50 @@ def _build_display(overlay: dict, surface: WheelAssetsConfigSurface | None) -> d
     step_names, option_names = _display_names(surface)
     tasks = parse_override_map(overlay.get("Task", {}).get("Tasks"))
     options = parse_override_map(overlay.get("Task", {}).get("Options"))
+    option_names.update(
+        {
+            "OneDragonEnergyAllocation.items": "体力分配",
+            "OneDragonEnergyAllocation.default_monster": "默认魔物试炼",
+            "OneDragonEnergyAllocation.default_bless": "默认祝福闪光",
+            "OneDragonEnergyAllocation.material_cost": "激化消耗材料",
+            "OneDragonEnergyAllocation.double_priority": "双倍活动优先",
+            "OneDragonPreCustomSteps.items": "前置步骤",
+            "OneDragonPostCustomSteps.items": "后置步骤",
+        }
+    )
     return {
         "steps": [
             {"key": key, "display": step_names.get(key, key), "value": bool(value)}
             for key, value in tasks.items()
         ],
         "options": [
-            {"key": key, "display": option_names.get(key, key), "value": str(value)}
+            {
+                "key": key,
+                "display": option_names.get(key, key),
+                "value": _preview_value(value),
+            }
             for key, value in options.items()
         ],
     }
+
+
+def _preview_value(value: object) -> str:
+    if isinstance(value, bool):
+        return _on_off(value)
+    if not isinstance(value, list):
+        return str(value)
+    entries = []
+    for item in value:
+        if not isinstance(item, dict):
+            entries.append(str(item))
+            continue
+        target = item.get("script_name") or item.get("target") or "朝夕心愿"
+        name = _preview_value(target)
+        if item.get("type") not in ("weekly", "zhaoxi") and "count" in item:
+            count = item["count"]
+            name += " · 剩余体力" if count == "remaining" else f" × {count}"
+        entries.append(name if item.get("enabled", True) else f"{name}（关闭）")
+    return "、".join(entries) or "无"
 
 
 def _on_off(value: object) -> str:
