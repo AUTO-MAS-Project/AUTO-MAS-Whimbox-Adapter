@@ -25,6 +25,7 @@ from pydantic import TypeAdapter
 
 from whimbox_adapter.config import WhimboxConfig as RuntimeWhimboxConfig
 from whimbox_adapter.contracts import WhimboxCatalog
+from whimbox_adapter.localization import messages
 from whimbox_adapter.tools.upstream import APP_EXE_NAME, WheelAssetsConfigSurface
 
 
@@ -37,7 +38,7 @@ def _whimbox_script_config(script_id: str | uuid.UUID) -> RuntimeWhimboxConfig:
 
     script_config = Config.ScriptConfig[uuid.UUID(str(script_id))]
     if not isinstance(script_config, RuntimeWhimboxConfig):
-        raise TypeError("托管配置类型错误, 不是奇想盒类型")
+        raise TypeError(messages()["configError.script"])
     return script_config
 
 
@@ -48,7 +49,9 @@ def check_install_path(script_id: uuid.UUID, value: str) -> None:
     _whimbox_script_config(script_id)
     path = _FOLDER_PATH.validate_python(value)
     if path is None or not (path / APP_EXE_NAME).is_file():
-        raise WhimboxInstallError(f"所选目录中没有 {APP_EXE_NAME}")
+        raise WhimboxInstallError(
+            messages()["install.missing"].format(exe=APP_EXE_NAME)
+        )
 
 
 def read_task_catalog(script_id: str) -> WhimboxCatalog:

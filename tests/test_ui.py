@@ -1,6 +1,7 @@
 """验证宿主的编辑块契约、奇想盒原生前端产物和 wheel 分发。"""
 
 import json
+import re
 import subprocess
 from pathlib import Path
 from shutil import copy2, copytree
@@ -42,7 +43,7 @@ NAME = "whimbox_adapter"
 SOURCE = Path(__file__).resolve().parents[1]
 PACKAGE = Path(whimbox_adapter.__file__).resolve().parent
 UI = PACKAGE / "ui"
-LOCALES = ("zh-CN", "en-US", "ja-JP")
+LOCALES = ("zh-CN", "zh-TW", "en-US", "ja-JP", "de-DE", "sv-SE")
 
 
 async def test_blocks_catalog_and_mounted_assets(monkeypatch, tmp_path_factory):
@@ -110,13 +111,11 @@ async def test_blocks_catalog_and_mounted_assets(monkeypatch, tmp_path_factory):
     user_id = str(user_uid)
     _, documents = await Config.get_user(script_id, user_id)
     ui = config_editor_context(user)
-    assert ui.autoSave
     assert ui.blocks == [
         HostBlockOut(name="config_restore"),
-        DeclarativeBlockOut(groups=["action"]),
         PluginBlockOut(
             pageId="basic-info",
-            fallbackGroups=["Info"],
+            fallbackGroups=["info"],
             mount=frontend.surface_mount(name=NAME, page="basic-info"),
         ),
         PluginBlockOut(
@@ -124,16 +123,17 @@ async def test_blocks_catalog_and_mounted_assets(monkeypatch, tmp_path_factory):
             fallbackGroups=["OneDragon", "Task"],
             mount=frontend.surface_mount(name=NAME, page="tasks"),
         ),
-        DeclarativeBlockOut(groups=["Notify"]),
+        DeclarativeBlockOut(groups=["notify"]),
         HostBlockOut(name="webhooks"),
     ]
     assert [(pool.key, pool.kind) for pool in ui.backupTargets] == [
         ("mas", "user"),
         ("native", "script"),
     ]
-    assert any(
-        hint["field"] == "edit_native" and hint["editable"]
-        for hint in user._get_ui_hints()["action"]
+    assert "ScriptConfig" in user.info.supported_modes
+    assert all(
+        hint["field"] != "edit_native"
+        for hint in user._get_ui_hints().get("action", [])
     )
     assert {
         hint["field"]: hint["editable"] for hint in user._get_ui_hints()["Task"]
@@ -186,7 +186,9 @@ async def test_panel_javascript_and_catalog_alignment():
         subprocess.run(["node", "--check", str(path)], check=True)
     manager = I18nManager(Config.resource_path / "i18n")
     manager.set_package_roots({NAME: PACKAGE})
-    catalogs = []
+    available, _ = await manager.get_locales()
+    assert {"zh-CN", "en-US", "ja-JP"} <= set(available)
+    source_fields = None
     for locale in LOCALES:
         catalog = json.loads(
             (PACKAGE / "i18n" / f"{locale}.json").read_text(encoding="utf-8")
@@ -195,18 +197,69 @@ async def test_panel_javascript_and_catalog_alignment():
             key.startswith("plugins.whimbox_adapter.") and value
             for key, value in catalog.items()
         )
-        catalogs.append(catalog.keys())
+        fields = {
+            key: sorted(re.findall(r"\{(\w+)\}", value))
+            for key, value in catalog.items()
+        }
+        if source_fields is None:
+            source_fields = fields
+        else:
+            assert fields == source_fields, locale
+        # 同为 dev3，工作流固定的宿主只有三语。文件和占位符仍全量核对。
+        if locale not in available:
+            continue
         messages, _ = await manager.get_messages(locale)
         plugin = messages["plugins"][NAME]
+        assert (
+            plugin["user"]["config"]["info"]["script_hooks"]["label"]
+            == catalog["plugins.whimbox_adapter.user.config.info.script_hooks.label"]
+        )
         assert (
             plugin["panel"]["tasks"]["title"]
             == catalog["plugins.whimbox_adapter.panel.tasks.title"]
         )
         assert (
-            plugin["config"]["Info"]["Base"]["options"]["native"]
-            == catalog["plugins.whimbox_adapter.config.Info.Base.options.native"]
+            plugin["config"]["info"]["mode"]["options"]["native"]
+            == catalog["plugins.whimbox_adapter.config.info.mode.options.native"]
         )
-    assert catalogs[0] == catalogs[1] == catalogs[2]
+
+
+@pytest.mark.parametrize("locale", LOCALES)
+def test_backend_text_preserves_report_and_account_values(locale):
+    from whimbox_adapter.config import WhimboxUserConfig
+    from whimbox_adapter.notifications import build_statistics_payload
+
+    (Config.config_path / "frontend_config.json").write_text(
+        json.dumps({"language": locale}), encoding="utf8"
+    )
+    user = WhimboxUserConfig.model_validate(
+        {"info": {"notes": "Alice {1}", "remained_day": 0}}
+    )
+    tags = user.getTags()
+    catalog = json.loads(
+        (PACKAGE / "i18n" / f"{locale}.json").read_text(encoding="utf-8")
+    )
+    assert tags[0]["text"] == catalog["plugins.whimbox_adapter.tags.pending"]
+    assert tags[1]["text"] == catalog["plugins.whimbox_adapter.tags.days"].format(
+        days=0
+    )
+    assert tags[2]["text"].endswith("Alice {1}")
+    payload = build_statistics_payload(
+        title="report",
+        message=dict(
+            user_info="<b>Alice</b>",
+            start_time="08:00",
+            end_time="08:30",
+            user_result="OK",
+            result_block="任务结果如下：\n✅ 原文",
+            failure_notes=["❌ <script>"],
+        ),
+    )
+    assert catalog["plugins.whimbox_adapter.report.reasons"] in payload.text
+    assert "✅ 原文" in payload.text and "❌ <script>" in payload.text
+    if locale != "zh-CN":
+        assert isinstance(payload.html, str) and "&lt;script&gt;" in payload.html
+        assert "<b>Alice</b>" not in payload.html
 
 
 def test_task_panel_option_drafts():

@@ -34,8 +34,8 @@
   ``files`` + ``backup_root`` 派生，专项不拼装。
 
 侧车字段范围（判据：**会注入原生配置的页面字段**进侧车）：``Task.*`` 运行时
-物化进上游 OneDragon 节；``OneDragon.IfRunAllAccounts`` 物化为
-``change_account``（``auto_close_game`` 由适配层恒置 true，没有页面字段）。
+按节写入上游配置；``OneDragon.IfRunAllAccounts`` 物化为
+``change_account``（``auto_close_game`` 由适配层指定关闭游戏，没有页面字段）。
 仅由 MAS 自己消费的执行域字段（前后置脚本、通知、剩余天数）不进备份。
 
 归档时机：运行期快照与还原见 ``tools/upstream.py``（``snapshot_entry`` /
@@ -47,10 +47,11 @@ import json
 import uuid
 from pathlib import Path
 
-from auto_mas_core.host.utils import BASE_SOURCE_LABELS, get_logger
+from auto_mas_core.host.utils import get_logger
 from auto_mas_core.host.utils_common_config import archive as _utils_config_archive
 from auto_mas_core.host.utils_common_config import restore as _utils_config_restore
 
+from ..localization import messages
 from .update import installation_access
 from .upstream import WheelAssetsConfigSurface, parse_override_map
 
@@ -65,7 +66,7 @@ def _surface(ctx: _utils_config_restore.RestoreContext) -> WheelAssetsConfigSurf
 
     raw = str(ctx.script_config.Info.RootPath or "").strip()
     if not raw:
-        raise ValueError("请先在脚本设置中填入奇想盒安装目录")
+        raise ValueError(messages()["preview.noPath"])
     return WheelAssetsConfigSurface(Path(raw))
 
 
@@ -87,7 +88,7 @@ def _user_guard(ctx: _utils_config_restore.RestoreContext) -> None:
     """恢复守卫：目标账号必须存在，避免把字段回填进孤儿目录。"""
 
     if uuid.UUID(ctx.user_id) not in ctx.script_config.UserData:
-        raise ValueError("奇想盒账号不存在，请刷新后重试")
+        raise ValueError(messages()["preview.noUser"])
 
 
 def _read_overlay(ctx: _utils_config_restore.RestoreContext) -> dict:
@@ -95,7 +96,7 @@ def _read_overlay(ctx: _utils_config_restore.RestoreContext) -> dict:
 
     user = ctx.script_config.UserData[uuid.UUID(ctx.user_id)]
     return {
-        _INFO_SECTION: {"Base": user.Info.Base},
+        _INFO_SECTION: {"Base": user.info.mode},
         "OneDragon": {"IfRunAllAccounts": bool(user.OneDragon.IfRunAllAccounts)},
         "Task": {
             "Tasks": str(user.Task.Tasks or "{}"),
@@ -107,7 +108,7 @@ def _read_overlay(ctx: _utils_config_restore.RestoreContext) -> dict:
 def _group_restore(overlay: dict) -> dict[str, dict]:
     """把侧车分组为可回填的结构（来源段与展示快照排除）。
 
-    来源（``Info.Base``）回填旧值会静默翻转「MAS 是否写入上游」，恢复以
+    来源（``info.mode``）回填旧值会静默翻转「MAS 是否写入上游」，恢复以
     当前来源为准；展示快照是预览派生数据，无回填语义。
     """
 
@@ -121,8 +122,7 @@ def _group_restore(overlay: dict) -> dict[str, dict]:
 def _display_names(surface: WheelAssetsConfigSurface | None) -> tuple[dict, dict]:
     """取上游目录的键→显示名映射（catalog 不可用时返回空映射，展示降级用原始键）。
 
-    键是稳定的上游配置键、显示名只是文案，故预览读当前目录即可——上游升级
-    改文案时旧备份跟着显示新文案，不会译错语义。
+    按上游键保存归档时的显示名，以便预览时为没有翻译的新增项提供原文。
     """
 
     if surface is None:
@@ -141,7 +141,7 @@ def _display_names(surface: WheelAssetsConfigSurface | None) -> tuple[dict, dict
 def _build_display(overlay: dict, surface: WheelAssetsConfigSurface | None) -> dict:
     """给侧车补展示快照（``Display`` 键；回填由 :func:`_group_restore` 排除）。
 
-    只列覆盖集里**用户动过**的项（未动的键运行时按上游模板默认值走，不属
+    只列覆盖集里**用户动过**的项（未动的键沿用原生配置，不属
     于这份备份的内容）。
     """
 
@@ -154,14 +154,70 @@ def _build_display(overlay: dict, surface: WheelAssetsConfigSurface | None) -> d
             for key, value in tasks.items()
         ],
         "options": [
-            {"key": key, "display": option_names.get(key, key), "value": str(value)}
+            {
+                "key": key,
+                "display": option_names.get(key, key),
+                "value": value,
+            }
             for key, value in options.items()
         ],
     }
 
 
-def _on_off(value: object) -> str:
-    return "开启" if value else "关闭"
+# 归档只保留原值和上游名称。预览时用当前语言解释稳定键，兼容旧的展示快照。
+_OPTION_LABELS = {
+    "OneDragonEnergyAllocation.items": "energyTitle",
+    "OneDragonEnergyAllocation.default_monster": "energy.default_monster",
+    "OneDragonEnergyAllocation.default_bless": "energy.default_bless",
+    "OneDragonEnergyAllocation.material_cost": "energy.material_cost",
+    "OneDragonEnergyAllocation.double_priority": "doublePriority",
+    "OneDragonPreCustomSteps.items": "pre",
+    "OneDragonPostCustomSteps.items": "post",
+}
+
+
+def _preview_row(item: dict, raw: dict, labels: dict[str, str]) -> dict[str, str]:
+    key = str(item.get("key", ""))
+    label_key = _OPTION_LABELS.get(key, f"field.{key}")
+    label = labels.get(f"panel.tasks.{label_key}", str(item.get("display") or key))
+    value = raw.get(key, item.get("value", ""))
+    if key.startswith("OneDragonEnergyAllocation.") and isinstance(value, str):
+        value = {
+            "不做": labels["panel.tasks.skip"],
+            "数量最多的材料": labels["panel.tasks.most"],
+        }.get(value, value)
+    return {"key": label, "value": _preview_value(value, labels)}
+
+
+def _preview_value(value: object, labels: dict[str, str]) -> str:
+    if isinstance(value, bool):
+        return labels["preview.on" if value else "preview.off"]
+    if not isinstance(value, list):
+        return str(value)
+    entries = []
+    for item in value:
+        if not isinstance(item, dict):
+            entries.append(str(item))
+            continue
+        target = (
+            labels["panel.tasks.energy.zhaoxi"]
+            if item.get("type") == "zhaoxi"
+            else item.get("script_name") or item.get("target") or labels["preview.none"]
+        )
+        name = _preview_value(target, labels)
+        if item.get("type") not in ("weekly", "zhaoxi") and "count" in item:
+            count = item["count"]
+            name += (
+                " · " + labels["panel.tasks.remaining"]
+                if count == "remaining"
+                else f" × {count}"
+            )
+        entries.append(
+            name
+            if item.get("enabled", True)
+            else labels["preview.disabled"].format(item=name)
+        )
+    return ", ".join(entries) or labels["preview.none"]
 
 
 # ══ mas 池：MAS 账号字段侧车（纯字段，恒按账号分桶） ══════════════════════
@@ -197,20 +253,24 @@ async def _preview_mas(ctx: _utils_config_restore.RestoreContext, ts: str) -> di
 
     backup_dir = _utils_config_archive.get_backup_dir(_mas_root(ctx), ts)
     if backup_dir is None:
-        raise ValueError(f"备份不存在: {ts}")
+        raise ValueError(messages()["preview.missing"].format(time=ts))
     overlay = _utils_config_archive.read_overlay_sidecar(backup_dir)
     if overlay is None:
         return {"sections": []}
 
+    labels = messages()
     sections: list[dict] = []
     base = str(overlay.get(_INFO_SECTION, {}).get("Base") or "")
     if base:
         sections.append(
             {
                 "name": "mas-only",
-                "label": "MAS 独有配置",
+                "label": labels["preview.mas"],
                 "rows": [
-                    {"key": "配置来源", "value": BASE_SOURCE_LABELS.get(base, base)}
+                    {
+                        "key": labels["config.info.mode.label"],
+                        "value": labels.get(f"config.info.mode.options.{base}", base),
+                    }
                 ],
             }
         )
@@ -220,50 +280,34 @@ async def _preview_mas(ctx: _utils_config_restore.RestoreContext, ts: str) -> di
         sections.append(
             {
                 "name": "onedragon",
-                "label": "一条龙流程",
+                "label": labels["panel.tasks.title"],
                 "rows": [
                     {
-                        "key": "循环全部游戏账号",
-                        "value": _on_off(onedragon.get("IfRunAllAccounts")),
+                        "key": labels["panel.tasks.loop"],
+                        "value": _preview_value(
+                            bool(onedragon.get("IfRunAllAccounts")), labels
+                        ),
                     },
                 ],
             }
         )
 
     display = overlay.get("Display", {})
-    steps = display.get("steps") if isinstance(display, dict) else None
-    if isinstance(steps, list) and steps:
-        sections.append(
-            {
-                "name": "steps",
-                "label": "已改动的步骤开关",
-                "rows": [
-                    {
-                        "key": str(item.get("display", "")),
-                        "value": _on_off(item.get("value")),
-                    }
-                    for item in steps
-                    if isinstance(item, dict)
-                ],
-            }
-        )
-
-    options = display.get("options") if isinstance(display, dict) else None
-    if isinstance(options, list) and options:
-        sections.append(
-            {
-                "name": "options",
-                "label": "已设置的参数",
-                "rows": [
-                    {
-                        "key": str(item.get("display", "")),
-                        "value": str(item.get("value", "")),
-                    }
-                    for item in options
-                    if isinstance(item, dict)
-                ],
-            }
-        )
+    for section, field in (("steps", "Tasks"), ("options", "Options")):
+        items = display.get(section) if isinstance(display, dict) else None
+        if isinstance(items, list) and items:
+            raw = parse_override_map(overlay.get("Task", {}).get(field))
+            sections.append(
+                {
+                    "name": section,
+                    "label": labels[f"preview.{section}"],
+                    "rows": [
+                        _preview_row(item, raw, labels)
+                        for item in items
+                        if isinstance(item, dict)
+                    ],
+                }
+            )
 
     return {"sections": sections}
 
@@ -285,7 +329,7 @@ async def _restore_mas(ctx: _utils_config_restore.RestoreContext, ts: str) -> No
 
     backup_dir = _utils_config_archive.get_backup_dir(_mas_root(ctx), ts)
     if backup_dir is None:
-        raise ValueError(f"备份不存在: {ts}")
+        raise ValueError(messages()["preview.missing"].format(time=ts))
     restored = _utils_config_archive.read_overlay_sidecar(backup_dir)
     if not restored:
         return
@@ -325,7 +369,7 @@ async def _preview_native(ctx: _utils_config_restore.RestoreContext, ts: str) ->
         return {"sections": []}
     backup_dir = _utils_config_archive.get_backup_dir(surface.backup_root(), ts)
     if backup_dir is None:
-        raise ValueError(f"备份不存在: {ts}")
+        raise ValueError(messages()["preview.missing"].format(time=ts))
 
     rows = []
     for name, path in sorted(surface.backup_dir_files(ts).items()):
@@ -335,11 +379,17 @@ async def _preview_native(ctx: _utils_config_restore.RestoreContext, ts: str) ->
             if isinstance(data, dict):
                 sections = sum(1 for v in data.values() if isinstance(v, dict) and v)
                 keys = sum(len(v) for v in data.values() if isinstance(v, dict))
-                summary = f"{sections} 节 / {keys} 键"
+                summary = messages()["preview.files"].format(
+                    sections=sections, keys=keys
+                )
         except (OSError, json.JSONDecodeError):
             pass
         rows.append({"key": name, "value": summary})
-    return {"sections": [{"name": "config", "label": "奇想盒原生配置", "rows": rows}]}
+    return {
+        "sections": [
+            {"name": "config", "label": messages()["preview.native"], "rows": rows}
+        ]
+    }
 
 
 async def _restore_native(ctx: _utils_config_restore.RestoreContext, ts: str) -> None:
@@ -398,6 +448,6 @@ async def restore_backup(
     from whimbox_adapter.api_service import _whimbox_script_config
 
     if _whimbox_script_config(script_id).is_locked:
-        raise RuntimeError(f"托管 {script_id} 正在运行, 无法恢复配置")
+        raise RuntimeError(messages()["preview.running"])
     await restore_service(script_id, user_id, force=force).restore(target, ts)
     return {"target": target}

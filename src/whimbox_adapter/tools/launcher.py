@@ -21,7 +21,7 @@
 上游拉起事实：``spawn(<root>/python-embedded/python.exe, ['-s', '-m',
 'whimbox.main'], {cwd: <root>})``，环境 PATH 前插 python-embedded 且
 ``PYTHONHOME=<root>/python-embedded``。**事实来源分级**：CLI 入口（含
-``startOneDragon`` 分支）可在上游 Python 仓内核对（v3.0.5→v3.0.7 未改）；
+``startOneDragon`` 分支）可在上游 Python 仓内核对（已核对 3.3.3）；
 env 与 spawn 布局来自发行版安装目录，Electron 壳源码不在该仓内、无法从上游
 git 复核，按安装布局实证。MAS 无头拉起复刻同一入口（CLI 入口属「允许依赖」
 白名单）。
