@@ -197,7 +197,9 @@ class WhimboxUserConfig(UserEntry):
                 else getattr(context, "audience", None)
             )
             return (
-                task_options_json(value, for_panel=True) if audience == "api" else value
+                task_options_json(value, for_panel=True, tasks=json.loads(self.Tasks))
+                if audience == "api"
+                else value
             )
 
     Task: TaskFields = Field(default_factory=TaskFields)

@@ -6,6 +6,7 @@ import json
 from dataclasses import replace
 
 from .contracts import WhimboxCatalog
+from .tools.energy import account_energy_options
 
 _PANEL_KEYS = {
     "monster_enabled": "plan_monster",
@@ -48,11 +49,12 @@ def _count_label(value: str) -> str:
     return f"{value} 次" if value.isdecimal() else value
 
 
-def task_options_json(raw: str, *, for_panel: bool) -> str:
+def task_options_json(raw: str, *, for_panel: bool, tasks: dict | None = None) -> str:
     """目录与账号覆盖必须使用同一套键，避免旧选择被原生默认值遮住。"""
     values = json.loads(raw)
+    effective = account_energy_options(tasks or {}, values) if for_panel else values
     result = {}
-    for key, value in values.items():
+    for key, value in effective.items():
         name = _panel_key(key) if for_panel else _stored_key(key)
         if name in result:
             raise ValueError(f"奇想盒参数重复：{name}")

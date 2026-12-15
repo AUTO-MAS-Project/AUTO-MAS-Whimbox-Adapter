@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 
 from whimbox_adapter.contracts import WhimboxOptionDecl
@@ -30,6 +31,27 @@ _TARGET_LABELS = {
 }
 _COUNT_LABELS = {"monster": "挑战次数", "material": "激化次数", "bless": "祝福次数"}
 _REMAINING = "剩余体力"
+
+
+def account_energy_options(tasks: dict, options: dict) -> dict:
+    """仅沿用旧账号明确关闭周本的选择，旧版开启不能替用户打开原生周本。"""
+    if "realm_enabled" not in options and tasks.get("step_weekly_realm") is False:
+        return {**options, "realm_enabled": False}
+    return options
+
+
+def _is_removed_item_key(key: str, active_ids: set[str]) -> bool:
+    # beta.1 保存整张参数表。仅忽略格式正确、ID 已从有效清单消失的条目。
+    match = re.fullmatch(
+        r"energy\.(?:monster|material|bless)\.([0-9a-f]+)_(?:enabled|target|count)", key
+    )
+    if not match:
+        return False
+    try:
+        uid = bytes.fromhex(match[1]).decode("utf-8")
+    except ValueError:
+        return False
+    return uid.isprintable() and uid == uid.strip() and uid not in active_ids
 
 
 def native_value(config: dict, template: dict, section: str, key: str):
@@ -184,9 +206,10 @@ def energy_options(
         stale = {key for key in edits if key.startswith("energy.")} - {
             f.key for f in fields
         }
-        if stale:
+        active_ids = {item["id"].strip() for item in items}
+        if any(not _is_removed_item_key(key, active_ids) for key in stale):
             raise ValueError(
-                "奇想盒体力项目已删除或类型已变，请恢复对应的原生清单或清除旧覆盖"
+                "奇想盒体力项目类型已变或账号参数无效，请检查清单或恢复账号配置"
             )
     materials = tuple(
         sorted(

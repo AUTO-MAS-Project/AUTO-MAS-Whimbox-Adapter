@@ -164,6 +164,8 @@ async def test_overlay_and_restore(surface, monkeypatch):
         {"monster_count": True},
         {"preference_material_cost": "无效"},
         {"energy.material.00_target": "泡泡"},
+        {"energy.bless.637573746f6d_enabled": False},
+        {"energy.material.6162_invalid": False},
     ],
 )
 def test_invalid_edits_never_write(surface, edits):
@@ -181,4 +183,83 @@ def test_missing_native_list_never_runs_template_weekly(surface, bad):
     with pytest.raises(ValueError):
         surface.materialize_overrides({}, {}, run_all_accounts=False)
     assert surface.config_path.read_bytes() == raw
+    assert not surface.has_pending_overlay()
+
+
+@pytest.mark.parametrize(
+    ("old", "current", "native", "expected"),
+    [
+        (False, None, True, False),
+        (False, True, False, True),
+        (True, False, True, False),
+        (True, None, False, False),
+        (None, None, True, True),
+    ],
+)
+def test_account_weekly_switch_in_editor_and_run(
+    surface, old, current, native, expected
+):
+    from whimbox_adapter.config import WhimboxUserConfig
+
+    config = json.loads(surface.config_path.read_bytes())
+    config[ENERGY]["items"]["value"][0]["enabled"] = native
+    surface.config_path.write_bytes(json.dumps(config).encode())
+    tasks = {} if old is None else {"step_weekly_realm": old}
+    options = {} if current is None else {"realm_enabled": current}
+    task = WhimboxUserConfig.TaskFields(
+        Tasks=json.dumps(tasks), Options=json.dumps(options)
+    )
+    panel = json.loads(task.model_dump(context={"audience": "api"})["Options"])
+    assert panel.get("realm_enabled", native) is expected
+    assert (
+        json.loads(task.model_dump(context={"audience": "persist"})["Options"])
+        == options
+    )
+
+    surface.materialize_overrides(tasks, options, run_all_accounts=False)
+    data = json.loads(surface.config_path.read_bytes())
+    weekly = data[ENERGY]["items"]["value"][0]
+    assert weekly["enabled"] is expected
+    assert weekly["target"] == ["卷卷"]
+    assert "step_weekly_realm" not in data[upstream.STEPS_SECTION]
+
+
+def test_removed_energy_item_does_not_block_or_affect_replacement(surface):
+    from whimbox_adapter.config import WhimboxUserConfig
+
+    # beta.1 保存整张覆盖表，原生项目删除后看不到的键仍随下次保存传回。
+    values = {"enabled": False, "target": "旧目标", "count": "2"}
+    removed = {
+        option.key: values[option.key.rsplit("_", 1)[1]]
+        for option in surface.read_catalog().options
+        if option.key.startswith("energy.")
+    }
+    assert len(removed) == 3
+    raw = json.loads(surface.config_path.read_bytes())
+    raw[ENERGY]["items"]["value"][-1]["id"] = "replacement"
+    surface.config_path.write_bytes(json.dumps(raw).encode())
+    task = WhimboxUserConfig.TaskFields(Options=json.dumps(removed))
+    panel = json.loads(task.model_dump(context={"audience": "api"})["Options"])
+    panel["realm_target"] = []
+    panel["monster_target"] = "蓄势"
+    task.Options = json.dumps(panel)
+    overrides = json.loads(task.Options)
+    assert overrides.items() >= removed.items()
+    surface.materialize_overrides({}, overrides, run_all_accounts=False)
+    items = json.loads(surface.config_path.read_bytes())[ENERGY]["items"]["value"]
+    assert items[-1] == raw[ENERGY]["items"]["value"][-1]
+    assert items[0]["target"] == []
+    assert items[1]["target"] == "蓄势"
+
+
+def test_deleted_id_does_not_bypass_native_validation(surface):
+    data = json.loads(surface.config_path.read_bytes())
+    data[ENERGY]["items"]["value"][0]["target"] = ["失效周本"]
+    original = json.dumps(data).encode()
+    surface.config_path.write_bytes(original)
+    with pytest.raises(ValueError, match="周本"):
+        surface.materialize_overrides(
+            {}, {"energy.material.6162_enabled": False}, run_all_accounts=False
+        )
+    assert surface.config_path.read_bytes() == original
     assert not surface.has_pending_overlay()

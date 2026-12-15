@@ -43,7 +43,13 @@ from whimbox_adapter.contracts import (
     WhimboxTaskDecl,
 )
 
-from .energy import ENERGY, SINGLE_DEFAULTS, energy_options, native_value
+from .energy import (
+    ENERGY,
+    SINGLE_DEFAULTS,
+    account_energy_options,
+    energy_options,
+    native_value,
+)
 
 atomic_write = _utils_io.atomic_write
 
@@ -403,7 +409,8 @@ class WheelAssetsConfigSurface:
                 raise ValueError("奇想盒体力分配选项不可读")
             if assets[0] != template:
                 raise ValueError("奇想盒模板已更新，请重新打开任务配置")
-            energy_options(config, template, assets[1], assets[2], options or {})
+            edits = account_energy_options(tasks or {}, options or {})
+            energy_options(config, template, assets[1], assets[2], edits)
 
         step_keys = {
             key for key in (template.get(STEPS_SECTION) or {}) if isinstance(key, str)
