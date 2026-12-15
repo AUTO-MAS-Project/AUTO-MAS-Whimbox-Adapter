@@ -489,3 +489,60 @@ async def test_failed_restore_blocks_reuse_until_recovered(
     finally:
         await next_run.finish()
 
+
+@pytest.mark.parametrize(
+    "executable", ["whimbox_app.exe", "python-embedded/python.exe"]
+)
+async def test_cross_session_occupancy_defers_restore_without_terminating_other_session(
+    tmp_path, monkeypatch, executable
+):
+    from app.utils.common.process import operations, session
+
+    from whimbox_adapter.tools import launcher, upstream
+
+    root = tmp_path / "whimbox"
+    surface = upstream.WheelAssetsConfigSurface(root)
+    surface.config_path.parent.mkdir(parents=True)
+    baseline = b'{"OneDragon":{"auto_close_game":{"value":"false"}}}'
+    surface.config_path.write_bytes(baseline)
+    monkeypatch.setattr(surface, "_read_template_only", lambda: json.loads(baseline))
+    surface.materialize_overrides({}, {}, run_all_accounts=False)
+
+    # This installation is still open in the main desktop, not the worker session.
+    parent_pid = 8201
+    parent_exe = root / executable
+    candidate = SimpleNamespace(pid=parent_pid)
+    candidates = [(candidate, {"name": parent_exe.name, "exe": str(parent_exe)})]
+    monkeypatch.setattr(operations, "iter_process_info", lambda _: iter(candidates))
+    monkeypatch.setattr(operations, "restricted_session", lambda: 2)
+    monkeypatch.setattr(session, "process_session", lambda pid: {parent_pid: 1}[pid])
+    kill_by_pid = AsyncMock(return_value=True)
+    monkeypatch.setattr(operations, "kill_process_by_pid", kill_by_pid)
+
+    # Use the actual launcher cleanup for the worker's tracked process, without
+    # starting an OS process. Only the following shared-config check is unscoped.
+    embedded = launcher.EmbeddedPythonLauncher(root, use_admin=False)
+    monkeypatch.setattr(embedded.process_manager, "open_process", AsyncMock())
+    monkeypatch.setattr(embedded.process_manager, "kill", AsyncMock())
+    await embedded.spawn()
+    await embedded.terminate()
+    assert await launcher.process_tools.is_process_stopped(parent_exe)
+
+    edited = b'{"saved_by_other_session":true}'
+    surface.config_path.write_bytes(edited)
+    journal = surface._overlay_journal.read_bytes()
+    with pytest.raises(script_install.InstallUnsafeError, match="所有桌面会话"):
+        await surface.restore_pending_overlay(finishing_run=True)
+    assert surface.config_path.read_bytes() == edited
+    assert surface._overlay_journal.read_bytes() == journal
+    kill_by_pid.assert_not_awaited()
+
+    # A same-name process from a different installation must not block restore.
+    different_exe = tmp_path / "other-install" / executable
+    candidates[:] = [
+        (candidate, {"name": different_exe.name, "exe": str(different_exe)})
+    ]
+    await surface.restore_pending_overlay(finishing_run=True)
+    assert surface.config_path.read_bytes() == baseline
+    assert not surface.has_pending_overlay()
+    kill_by_pid.assert_not_awaited()
