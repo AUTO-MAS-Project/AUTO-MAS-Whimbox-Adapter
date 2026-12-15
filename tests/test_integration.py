@@ -121,8 +121,13 @@ async def test_public_crud_restore_and_plugin_capabilities(
             details = (
                 await client.post("/api/scripts/get", json={"scriptId": sid})
             ).json()
-            assert details["index"][0]["desktopSessionReason"] == expected
-            assert details["index"][0]["desktopSessionSupported"] is elevated
+            index = details["index"][0]
+            if hasattr(Adapter.decl, "desktop_session_check"):
+                assert index["desktopSessionReason"] == expected
+                assert index["desktopSessionSupported"] is elevated
+            else:
+                assert "desktopSessionReason" not in index
+                assert index["desktopSessionSupported"] is False
         updated = (
             await client.post(
                 "/api/scripts/update",
@@ -141,12 +146,45 @@ async def test_public_crud_restore_and_plugin_capabilities(
         uid = added["userId"]
         user = scripts[sid].users[uid]
         user.Task.Tasks = '{"daily":true}'
+        original = {
+            "monster_enabled": False,
+            "monster_count": "2",
+            "realm_target": [],
+            "energy.material.6162_enabled": True,
+            "energy.material.6162_count": "剩余体力",
+            "persistent_abilities": ["能力"],
+            "ability_plan": 4,
+            "extra": 0,
+        }
+        user.Task.Options = json.dumps(original)
         await user.commit()
+        _, documents = await Config.get_user(sid, uid)
+        panel = json.loads(documents[uid]["Task"]["Options"])
+        assert panel["plan_monster"] is False
+        assert panel["monster_count"] == "2 次"
+        assert panel["plan_energy.material.6162_enabled"] is True
+        assert panel["ability_persistent"] == ["能力"]
+        panel["monster_count"] = "3 次"
+        panel["plan_energy.material.6162_enabled"] = False
+        await Config.update_user(sid, uid, {"Task": {"Options": json.dumps(panel)}})
+        expected = {
+            **original,
+            "monster_count": "3",
+            "energy.material.6162_enabled": False,
+        }
+        assert json.loads(user.Task.Options) == expected
+        assert (
+            json.loads(
+                user.model_dump(context={"audience": "persist"})["Task"]["Options"]
+            )
+            == expected
+        )
         prefix = "/api/plugin/whimbox_adapter/backup"
         context = {"scriptId": sid, "userId": uid, "target": "mas"}
         saved = (await client.post(prefix + "/ensure", json=context)).json()
         assert saved["code"] == 200 and saved["created"], saved
         user.Task.Tasks = "{}"
+        user.Task.Options = "{}"
         await user.commit()
         selected = {**context, "time": saved["time"]}
         ticket = await scripts[sid].lock_s()
@@ -160,6 +198,9 @@ async def test_public_crud_restore_and_plugin_capabilities(
         result = (await client.post(prefix + "/restore", json=selected)).json()
         assert result["code"] == 200, result
         assert json.loads(user.Task.Tasks) == {"daily": True}
+        assert json.loads(user.Task.Options) == expected
+        _, restored = await Config.get_user(sid, uid)
+        assert json.loads(restored[uid]["Task"]["Options"]) == panel
         assert (await client.get(prefix + "/list", params=context)).json()["data"]
         assert (
             await client.get(
@@ -225,8 +266,13 @@ async def test_public_crud_restore_and_plugin_capabilities(
             entry.read_bytes() for entry in surface.backup_root().glob("*/config.json")
         ]
         assert not surface.has_pending_overlay()
-        # 宿主编辑器与旧插件接口读取同一批备份。
-        backups = (await client.get("/api/scripts/backup/list", params=context)).json()
+        # beta.1 的通用恢复池只对内置专项开放，插件使用自己的备份路由。
+        route = (
+            prefix + "/list"
+            if hasattr(Config, "set_restore_pool_resolver")
+            else "/api/scripts/backup/list"
+        )
+        backups = (await client.get(route, params=context)).json()
         assert backups["code"] == 200 and backups["data"]
         schema = app.openapi()["components"]["schemas"]
         assert "WhimboxConfig" in schema and "WhimboxUserConfig" in schema

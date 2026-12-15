@@ -39,9 +39,10 @@ from auto_mas_core.host.models_config_shared import (
     none_as,
 )
 from auto_mas_core.host.utils import constants as _utils_constants
-from pydantic import Field
+from pydantic import Field, SerializationInfo, field_serializer, field_validator
 
 from .desktop_session import DesktopSessionRunFields
+from .task_layout import task_options_json
 
 
 class WhimboxUserConfig(UserEntry):
@@ -172,7 +173,7 @@ class WhimboxUserConfig(UserEntry):
     class TaskFields(ConfigGroup):
         Options: Annotated[JsonDictString, ui(widget="textarea")] = Field(
             default_factory=lambda: "{ }",
-            description="目标/参数覆盖集：JSON map {键: 值}，键集来自任务目录 （上游 OneDragon 节托管字段），只存用户显式选择的值",
+            description="目标/参数覆盖集：JSON map {键: 值}，键集来自任务目录 （一条龙参数和体力清单），只存用户显式选择的值",
         )
 
         Tasks: Annotated[JsonDictString, ui(widget="textarea")] = Field(
@@ -181,6 +182,23 @@ class WhimboxUserConfig(UserEntry):
         )
 
         Catalog: Annotated[Virtual[str], ui(widget="textarea")] = None
+
+        @field_validator("Options")
+        @classmethod
+        def store_options(cls, value: str) -> str:
+            return task_options_json(value, for_panel=False)
+
+        @field_serializer("Options")
+        def panel_options(self, value: str, info: SerializationInfo) -> str:
+            context = info.context
+            audience = (
+                context.get("audience")
+                if isinstance(context, dict)
+                else getattr(context, "audience", None)
+            )
+            return (
+                task_options_json(value, for_panel=True) if audience == "api" else value
+            )
 
     Task: TaskFields = Field(default_factory=TaskFields)
     Notify_CustomWebhooks: ConfigCollection[Webhook] = collection(Webhook)
@@ -195,7 +213,14 @@ class WhimboxUserConfig(UserEntry):
             return None
         try:
             catalog = read_task_catalog(str(script.uid))
-        except (AttributeError, OSError, RuntimeError, TypeError, ValueError) as error:
+        except (
+            AttributeError,
+            KeyError,
+            OSError,
+            RuntimeError,
+            TypeError,
+            ValueError,
+        ) as error:
             return json.dumps({"error": str(error)}, ensure_ascii=False)
         return json.dumps(asdict(catalog), ensure_ascii=False)
 

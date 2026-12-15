@@ -494,6 +494,22 @@ async def test_failed_restore_blocks_reuse_until_recovered(
         await next_run.finish()
 
 
+@pytest.fixture
+def desktop_sdk(monkeypatch):
+    # beta.1 只提供宿主进程上下文。模拟新 SDK 的查询入口以单独验证分身清理逻辑。
+    from app.utils.common.process.session import desktop_process_target
+    from auto_mas_core.adapters import script as script_sdk
+
+    if not hasattr(script_sdk, "in_desktop_session"):
+        monkeypatch.setattr(
+            script_sdk,
+            "in_desktop_session",
+            lambda: desktop_process_target.get() is not None,
+            raising=False,
+        )
+
+
+@pytest.mark.usefixtures("desktop_sdk")
 @pytest.mark.skipif(os.name != "nt", reason="Windows desktop process scope")
 @pytest.mark.asyncio
 async def test_desktop_cleanup_preserves_another_process_using_the_installation(
@@ -527,6 +543,7 @@ async def test_desktop_cleanup_preserves_another_process_using_the_installation(
         await asyncio.to_thread(process.wait, 5)
 
 
+@pytest.mark.usefixtures("desktop_sdk")
 @pytest.mark.skipif(os.name != "nt", reason="Windows desktop process scope")
 @pytest.mark.asyncio
 async def test_backend_exit_is_visible_while_game_is_still_retained(
