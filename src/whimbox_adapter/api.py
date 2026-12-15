@@ -28,9 +28,13 @@ from pydantic import (
     Field,
 )
 
+from whimbox_adapter.localization import messages
+
 
 class WhimboxTaskCatalogItem(BaseModel):
     """任务目录条目：一条龙步骤开关（上游三件套机械转换）"""
+
+    enabled: bool = True
 
     key: str = Field(default=..., description="上游配置键")
     display: str = Field(default=..., description="显示名（上游模板 description）")
@@ -48,7 +52,7 @@ class WhimboxOptionCatalogItem(BaseModel):
     )
     options: list[str] = Field(default_factory=list, description="值域候选")
     default: bool | int | float | str | list[str] | None = Field(
-        default=None, description="上游模板默认值（布尔语义已归一为 bool）"
+        default=None, description="未覆盖时的原生值（缺省取模板值）"
     )
 
 
@@ -61,6 +65,10 @@ class WhimboxTaskCatalogData(BaseModel):
     options: list[WhimboxOptionCatalogItem] = Field(
         default_factory=list, description="一条龙目标/参数字段"
     )
+    run_all_accounts: bool = False
+    energy: dict = Field(default_factory=dict)
+    scripts: dict[str, list[str]] = Field(default_factory=dict)
+    flows: dict[str, list[dict]] = Field(default_factory=dict)
     upstream_version: str = Field(default="", description="奇想盒后端版本（dist-info）")
 
 
@@ -112,7 +120,7 @@ async def get_whimbox_task_catalog_api(
     try:
         if not scriptId:
             return WhimboxTaskCatalogOut(
-                code=400, status="error", message="缺少 scriptId"
+                code=400, status="error", message=messages()["configError.script"]
             )
         from whimbox_adapter import api_service as whimbox_api
 
@@ -123,7 +131,9 @@ async def get_whimbox_task_catalog_api(
 
         data = WhimboxTaskCatalogData(
             steps=[
-                WhimboxTaskCatalogItem(key=s.key, display=s.display, section=s.section)
+                WhimboxTaskCatalogItem(
+                    key=s.key, display=s.display, section=s.section, enabled=s.enabled
+                )
                 for s in catalog.steps
             ],
             options=[
@@ -137,10 +147,14 @@ async def get_whimbox_task_catalog_api(
                 )
                 for o in catalog.options
             ],
+            run_all_accounts=catalog.run_all_accounts,
+            energy=catalog.energy,
+            flows=catalog.flows,
+            scripts=catalog.scripts,
             upstream_version=catalog.upstream_version,
         )
         return WhimboxTaskCatalogOut(
-            message=f"共 {len(data.steps)} 个步骤, {len(data.options)} 个参数字段",
+            message="",
             data=data,
         )
     except Exception as e:

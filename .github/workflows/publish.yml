@@ -107,11 +107,11 @@ jobs:
     if: github.event_name == 'pull_request'
     permissions:
       contents: read
-    uses: AUTO-MAS-Project/AUTO-MAS/.github/workflows/plugin-compliance-wheel-reusable.yml@e9a55e83ba4d1b3aa9fedf1c4f0dbf2137368943 # SDK 5.10.0b2.dev2
+    uses: AUTO-MAS-Project/AUTO-MAS/.github/workflows/plugin-compliance-wheel-reusable.yml@f31248437033ce04508d0f54bbe6ee12307ee861 # SDK 5.10.0b2.dev3
     with:
       wheel_artifact_name: python-distributions
       expected_wheels: 1
-      host_sha: e9a55e83ba4d1b3aa9fedf1c4f0dbf2137368943
+      host_sha: f31248437033ce04508d0f54bbe6ee12307ee861
       enforcement: shadow
       release_mode: false
 
@@ -121,10 +121,10 @@ jobs:
     if: github.event_name == 'push' && github.ref_type == 'tag'
     permissions:
       contents: read
-    uses: AUTO-MAS-Project/AUTO-MAS/.github/workflows/plugin-compliance-wheel-reusable.yml@e9a55e83ba4d1b3aa9fedf1c4f0dbf2137368943 # SDK 5.10.0b2.dev2
+    uses: AUTO-MAS-Project/AUTO-MAS/.github/workflows/plugin-compliance-wheel-reusable.yml@f31248437033ce04508d0f54bbe6ee12307ee861 # SDK 5.10.0b2.dev3
     with:
       wheel_artifact_name: python-distributions
       expected_wheels: 1
-      host_sha: e9a55e83ba4d1b3aa9fedf1c4f0dbf2137368943
+      host_sha: f31248437033ce04508d0f54bbe6ee12307ee861
       enforcement: enforce-new
       release_mode: false

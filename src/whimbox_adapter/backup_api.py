@@ -30,6 +30,7 @@ from auto_mas_core.host.utils import get_logger
 from auto_mas_core.host.utils import io as _utils_io
 from fastapi import APIRouter, Body
 
+from whimbox_adapter.localization import messages
 from whimbox_adapter.tools.restore_service import restore_backup, restore_service
 
 router = APIRouter(prefix="/api/plugin/whimbox_adapter", tags=["Whimbox"])
@@ -57,7 +58,7 @@ async def whimbox_list_config_backups(
         return ConfigBackupListOut(
             code=200,
             status="success",
-            message=f"共 {len(data['items'])} 份备份",
+            message=messages()["preview.count"].format(count=len(data["items"])),
             base=data["base"],
             data=[ConfigBackupItemOut(**item) for item in data["items"]],
         )
@@ -124,9 +125,7 @@ async def whimbox_restore_config_backup(
     script: ConfigBackupRestoreIn = Body(...),
 ) -> ConfigBackupRestoreOut:
     """恢复语义由专项池定义：脚本原生池恢复到脚本本体，MAS 账号池恢复到
-    账号配置并按需回填前端表单。备份来自其他配置来源（托管级/账号级）时
-    由服务层把配置来源切回备份时点再恢复；提示由前端据备份列表与当前
-    来源比对给出。"""
+    账号配置并按需回填前端表单。只恢复覆盖字段，保留账号当前的配置来源。"""
 
     try:
         data = await restore_backup(
@@ -139,7 +138,7 @@ async def whimbox_restore_config_backup(
         return ConfigBackupRestoreOut(
             code=200,
             status="success",
-            message=f"已恢复备份 {script.time}",
+            message=messages()["preview.restored"].format(time=script.time),
             target=data["target"],
         )
     except _utils_io.ConfigCorruptedError as e:

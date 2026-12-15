@@ -25,10 +25,10 @@
   天然落在白名单内）；值按模板默认值类型回写（布尔字符串语义归一）；
 - 快照/还原走通用 ``app/utils/config_archive.py`` 文件级原语，单一归档池。
 
-上游事实（nikkigallery/Whimbox v3.0.5 源码）：
+上游配置（Whimbox 3.3.3）：
 - 三件套随 wheel 分发于 ``site-packages/whimbox/assets/``：
-  ``default_config.json``（9 节 60+ 键，叶子形如 {value, description}）、
-  ``setting_options.json``（7 键值域枚举）、``material.json``（169 材料）；
+  ``default_config.json``（叶子形如 {value, description}）、
+  ``setting_options.json``（枚举选项）、``material.json``（材料）；
 - ``configs/config.json`` 相对安装根，加载时合并新增默认键、删除未知键
   （config/config.py:60-92）——写入方只能写模板中已存在的键；
 - 布尔语义键的 value 存字符串 ``"true"/"false"``（get_bool 判真集合
@@ -41,6 +41,7 @@ from __future__ import annotations
 import json
 import re
 from base64 import b64decode, b64encode
+from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
 
@@ -55,6 +56,7 @@ from whimbox_adapter.contracts import (
     WhimboxOptionDecl,
     WhimboxTaskDecl,
 )
+from whimbox_adapter.localization import messages
 
 atomic_write = _utils_io.atomic_write
 
@@ -79,10 +81,177 @@ MATERIAL_FILE = "material.json"
 STEPS_SECTION = "OneDragonDefaultSteps"
 OPTIONS_SECTION = "OneDragon"
 
+ENERGY = "OneDragonEnergyAllocation"
+FLOW_SECTIONS = ("OneDragonPreCustomSteps", "OneDragonPostCustomSteps")
+TARGET_KEYS = {
+    "weekly": "realm_target",
+    "monster": "monster_target",
+    "bless": "bless_target",
+    "material": "jihua_target",
+}
+# 新版一条龙将目标直接传给子任务。旧的单项默认值仅适用于单独执行。
+_LEGACY_TARGETS = {"energy_cost", *TARGET_KEYS.values()}
+
+
+def _native_value(config: dict, template: dict, section: str, key: str, fallback=None):
+    default = template[section][key]
+    item = config.get(section, {}).get(key, default)
+    if not isinstance(item, dict) or ("value" not in item and "value" in default):
+        raise ValueError(
+            messages()["configError.invalid"].format(field=f"{section}.{key}")
+        )
+    return item.get("value", fallback)
+
+
+@lru_cache(maxsize=512)
+def _script_header(path: Path, mtime: int, size: int) -> tuple[str, str] | None:
+    # 仅缓存脚本头，不把录制内容带入账号快照。
+    info = json.loads(path.read_text(encoding="utf-8-sig"))["info"]
+    name, kind = info["name"], info["type"]
+    if kind == "乐谱" or not isinstance(name, str) or not name.strip():
+        return None
+    return ("macro" if kind == "宏" else "path", name)
+
+
+def _scripts(directory: Path) -> dict[str, list[str]]:
+    names = {"path": set(), "macro": set()}
+    for path in directory.rglob("*.json"):
+        try:
+            stat = path.stat()
+            header = _script_header(path, stat.st_mtime_ns, stat.st_size)
+        except (OSError, ValueError, TypeError, KeyError) as error:
+            logger.warning(f"无法读取奇想盒脚本 {path.name}: {error}")
+            continue
+        if header:
+            kind, name = header
+            names[kind].add(name)
+    return {kind: sorted(values) for kind, values in names.items()}
+
+
+def _check_items(items: object, section: str, targets: dict) -> None:
+    # 3.3.3 遇到无效清单会直接跑默认任务。写入前拦截，避免意外消耗体力。
+    if not isinstance(items, list):
+        raise ValueError(
+            messages()["configError.invalid"].format(field=f"{section}.items")
+        )
+    fixed = ("weekly", "monster", "zhaoxi")
+    if section == ENERGY and len(items) < len(fixed):
+        raise ValueError(messages()["energy.invalidFixed"])
+    seen = set()
+    for index, item in enumerate(items):
+        if (
+            not isinstance(item, dict)
+            or not isinstance(item.get("enabled"), bool)
+            or not isinstance(item.get("type"), str)
+        ):
+            raise ValueError(messages()["energy.invalidRow"].format(index=index + 1))
+        kind = item["type"]
+        # 与上游 normalize_energy_items 一致。只对比规范化 ID，不改写用户清单。
+        raw_id = item.get("id")
+        name = raw_id.strip() if isinstance(raw_id, str) else ""
+        if not name or name in seen:
+            raise ValueError(messages()["energy.invalidId"].format(index=index + 1))
+        seen.add(name)
+        if section != ENERGY:
+            script = item.get("script_name")
+            if (
+                kind not in ("macro", "path")
+                or not isinstance(script, str)
+                or not script.strip()
+            ):
+                raise ValueError(messages()["configError.flow"])
+            continue
+        if index < len(fixed) and (kind != fixed[index] or name != kind):
+            raise ValueError(messages()["energy.invalidFixed"])
+        if index == 2:
+            continue
+        target, count = item.get("target"), item.get("count")
+        if kind == "weekly":
+            goals = [target] if isinstance(target, str) else target
+            if (
+                not isinstance(goals, list)
+                or type(count) is not int
+                or count != 1
+                or any(goal not in targets["weekly"] for goal in goals)
+            ):
+                raise ValueError(messages()["energy.invalidWeekly"])
+            continue
+        if (
+            kind not in targets
+            or not isinstance(target, str)
+            or target not in targets[kind]
+        ):
+            raise ValueError(messages()["energy.invalidRow"].format(index=index + 1))
+        if count == "remaining" and index == len(items) - 1:
+            continue
+        if type(count) is not int or not 1 <= count <= 99:
+            raise ValueError(messages()["energy.invalidCount"])
+        if kind == "monster" and target == "无畏心芒" and count > 3:
+            raise ValueError(messages()["energy.limit"])
+
+
+def _material_names(material: dict) -> tuple[str, ...]:
+    return tuple(
+        sorted(
+            name
+            for name, meta in material.items()
+            if isinstance(meta, dict) and meta.get("jihua") is True
+        )
+    )
+
+
+def _energy_config(
+    config: dict, template: dict, setting_options: dict, materials: tuple[str, ...]
+) -> dict:
+    if ENERGY not in template:
+        return {}
+    if not all(
+        isinstance(setting_options.get(key), list)
+        and all(isinstance(v, str) and v.strip() for v in setting_options[key])
+        for key in TARGET_KEYS.values()
+    ):
+        raise ValueError(messages()["configError.assets"])
+    targets = {
+        kind: [v for v in setting_options[key] if not v.startswith("不做")]
+        for kind, key in TARGET_KEYS.items()
+    }
+    values = {}
+    for key, field in template[ENERGY].items():
+        value = _native_value(config, template, ENERGY, key)
+        if (
+            key == "double_priority"
+            and not isinstance(value, bool)
+            and not (
+                isinstance(value, str)
+                and value.lower() in (*_TRUE_STRINGS, "false", "0", "no", "off")
+            )
+        ):
+            raise ValueError(messages()["energy.invalidPriority"])
+        values[key] = (
+            _normalize_bool(value)
+            if _is_bool_string_template(field["value"])
+            else value
+        )
+    _check_items(values["items"], ENERGY, targets)
+    return {
+        "values": values,
+        "targets": targets,
+        "preferences": {
+            "material_cost": list(
+                dict.fromkeys(
+                    ["不做", template[ENERGY]["material_cost"]["value"], *materials]
+                )
+            ),
+            "default_monster": ["不做", *targets["monster"]],
+            "default_bless": ["不做", *targets["bless"]],
+        },
+    }
+
+
 # 上游 OneDragon 节中不由目录动态托管的键（MAS 静态字段物化或 app 专属）：
 #   auto_start       仅 app 拉起场景消费，无头 CLI 不需要，MAS 永不写入；
 #   change_account   由静态字段 OneDragon.IfRunAllAccounts 物化；
-#   auto_close_game  由适配层恒物化为 true（关闭游戏是后续脚本流程的前提，不设开关）。
+#   auto_close_game  由适配层要求关闭游戏（关闭游戏是后续脚本流程的前提，不设开关）。
 _UNMANAGED_ONE_DRAGON_KEYS = frozenset(
     {"auto_start", "change_account", "auto_close_game"}
 )
@@ -166,8 +335,7 @@ def _write_config_or_hint(path: Path, payload: bytes) -> None:
         atomic_write(path, payload)
     except PermissionError as e:
         raise RuntimeError(
-            f"奇想盒配置目录不可写（{path.parent}）：请以管理员身份运行 AUTO-MAS 后重试；"
-            "或把配置来源切到「原生」，配置全部在奇想盒 app 内维护（MAS 不写入）"
+            messages()["configError.write"].format(path=path.parent)
         ) from e
 
 
@@ -183,9 +351,6 @@ class WheelAssetsConfigSurface:
         self.assets_dir = self.root_path / REL_SITE_PACKAGES / REL_ASSETS_DIR
         self.config_path = self.root_path / REL_CONFIG_FILE
         self._overlay_journal = self.config_path.with_name(".mas-overlay-recovery")
-        # 目录缓存：同一实例内重复读取命中（三件套共几十 KB）；surface 由调用方
-        # 逐次新建（API 每次请求、每账号轮次），跨请求不共享此缓存
-        self._catalog_cache: tuple[tuple, WhimboxCatalog] | None = None
 
     # ── 安装哨兵 ───────────────────────────────────────────────────────
 
@@ -193,14 +358,11 @@ class WheelAssetsConfigSurface:
         """安装哨兵三件检查；报错分场景、用户可操作（覆盖首启未完成场景）。"""
 
         if not self.root_path.is_dir() or not (self.root_path / APP_EXE_NAME).is_file():
-            return "请先安装奇想盒，并在脚本设置中填入 whimbox_app.exe 所在目录"
+            return messages()["install.invalid"]
         if not (self.root_path / REL_PYTHON_EXE).is_file():
-            return "奇想盒安装不完整（缺少 python-embedded 运行时），请重新安装奇想盒"
+            return messages()["install.runtime"]
         if not (self.root_path / REL_SITE_PACKAGES / "whimbox").is_dir():
-            return (
-                "请先完整运行一次奇想盒 app 完成初始化（首启会自动下载安装后端；"
-                "若下载失败请检查网络/代理后重新打开 app）"
-            )
+            return messages()["install.init"]
         return None
 
     def upstream_version(self) -> str:
@@ -214,7 +376,7 @@ class WheelAssetsConfigSurface:
                     return m.group(1)
         except OSError as e:
             logger.warning(f"读取奇想盒后端版本失败: {e}")
-        return "未知"
+        return messages()["configError.unknown"]
 
     # ── 三件套读取与目录转换（机械转换，非自建声明） ───────────────────
 
@@ -242,37 +404,30 @@ class WheelAssetsConfigSurface:
             return None
         return template, setting_options, material
 
-    def _assets_fingerprint(self) -> tuple | None:
-        """三件套的 (mtime_ns, size) 指纹；文件不可读返回 None。"""
-
-        stamp = []
-        for name in (TEMPLATE_FILE, SETTING_OPTIONS_FILE, MATERIAL_FILE):
-            try:
-                stat = (self.assets_dir / name).stat()
-            except OSError:
-                return None
-            stamp.append((name, stat.st_mtime_ns, stat.st_size))
-        return tuple(stamp)
-
     def read_catalog(self) -> WhimboxCatalog:
-        """读取任务目录：步骤开关 + 参数字段（上游三件套机械转换，mtime 缓存）。"""
-
-        fingerprint = self._assets_fingerprint()
-        if self._catalog_cache is not None and self._catalog_cache[0] == fingerprint:
-            return self._catalog_cache[1]
-
+        """每次读取原生配置和脚本目录。运行中展示临时覆写前的原始值。"""
         assets = self._read_assets()
-        if assets is None or fingerprint is None:
+        if assets is None:
             # 三件套不可读属内容损坏：响亮失败（不静默返回空目录），由 API 层
             # 转成可操作报错——空目录会把「读不到」伪装成「上游没有这些字段」，
             # 用户在编辑页看不出是坏了。
-            raise RuntimeError(
-                f"奇想盒配置三件套不可读（{self.assets_dir}），"
-                "请先完整运行一次奇想盒 app 完成初始化"
-            )
+            raise RuntimeError(messages()["configError.assets"])
 
         template, setting_options, material = assets
 
+        if self.has_pending_overlay():
+            original = _utils_io.read_dict_file(self._overlay_journal, format=".json")[
+                "original"
+            ]
+            config = (
+                json.loads(b64decode(original, validate=True)) if original else template
+            )
+        else:
+            config = self._load_current_config(template)
+        if not isinstance(config, dict):
+            raise ValueError(
+                messages()["configError.invalid"].format(field="config.json")
+            )
         steps = []
         for key, item in (template.get(STEPS_SECTION) or {}).items():
             if not isinstance(item, dict):
@@ -282,21 +437,27 @@ class WheelAssetsConfigSurface:
                     key=key,
                     display=str(item.get("description") or key),
                     section=STEPS_SECTION,
+                    enabled=_normalize_bool(
+                        _native_value(config, template, STEPS_SECTION, key, True)
+                    ),
                 )
             )
 
         # 材料值域：jihua=True 的材料名即显示名（零转换）
-        jihua_materials = tuple(
-            sorted(
-                name
-                for name, meta in material.items()
-                if isinstance(meta, dict) and meta.get("jihua")
-            )
-        )
+        jihua_materials = _material_names(material)
 
+        energy = _energy_config(config, template, setting_options, jihua_materials)
+        flows = {}
+        for section in FLOW_SECTIONS:
+            if section in template:
+                items = _native_value(config, template, section, "items")
+                _check_items(items, section, {})
+                flows[section] = items
         options = []
         for key, item in (template.get(OPTIONS_SECTION) or {}).items():
             if key in _UNMANAGED_ONE_DRAGON_KEYS or not isinstance(item, dict):
+                continue
+            if energy and key in _LEGACY_TARGETS:
                 continue
             default = item.get("value")
             if key in _MATERIAL_DOMAIN_KEYS:
@@ -308,10 +469,9 @@ class WheelAssetsConfigSurface:
                     if isinstance(raw_domain, list)
                     else ()
                 )
-            normalized_default: object = (
-                _normalize_bool(default)
-                if _is_bool_string_template(default)
-                else default
+            value = _native_value(config, template, OPTIONS_SECTION, key)
+            normalized_default = (
+                _normalize_bool(value) if _is_bool_string_template(default) else value
             )
             options.append(
                 WhimboxOptionDecl(
@@ -324,13 +484,19 @@ class WheelAssetsConfigSurface:
                 )
             )
 
-        catalog = WhimboxCatalog(
+        return WhimboxCatalog(
+            run_all_accounts=_normalize_bool(
+                config.get(OPTIONS_SECTION, {})
+                .get("change_account", {})
+                .get("value", False)
+            ),
+            energy=energy,
+            flows=flows,
+            scripts=_scripts(self.root_path / "scripts") if flows else {},
             steps=tuple(steps),
             options=tuple(options),
             upstream_version=self.upstream_version(),
         )
-        self._catalog_cache = (fingerprint, catalog)
-        return catalog
 
     # ── config.json 读取/物化（透传：值经手、语义不过手） ──────────────
 
@@ -409,10 +575,10 @@ class WheelAssetsConfigSurface:
         """
 
         if self.has_pending_overlay():
-            raise script_install.InstallUnsafeError("奇想盒上次运行的原生配置尚未恢复")
+            raise script_install.InstallUnsafeError(messages()["configError.pending"])
         template = self._read_template_only()
         if template is None:
-            raise RuntimeError("奇想盒配置模板不可读，请先完整运行一次奇想盒 app")
+            raise RuntimeError(messages()["configError.assets"])
 
         config = self._load_current_config(template)
 
@@ -421,7 +587,11 @@ class WheelAssetsConfigSurface:
         }
         for key, value in (tasks or {}).items():
             if key in step_keys:
-                self._write_item(config, template, STEPS_SECTION, key, bool(value))
+                if not isinstance(value, bool):
+                    raise ValueError(
+                        messages()["configError.invalid"].format(field=key)
+                    )
+                self._write_item(config, template, STEPS_SECTION, key, value)
 
         option_keys = {
             key
@@ -429,11 +599,57 @@ class WheelAssetsConfigSurface:
             if isinstance(key, str) and key not in _UNMANAGED_ONE_DRAGON_KEYS
         }
         for key, value in (options or {}).items():
-            if key in option_keys:
+            section, _, field = key.partition(".")
+            if section in (ENERGY, *FLOW_SECTIONS):
+                if field not in template.get(section, {}) or (
+                    section != ENERGY and field != "items"
+                ):
+                    raise ValueError(
+                        messages()["configError.unsupported"].format(field=key)
+                    )
+                if (
+                    section == ENERGY
+                    and field == "double_priority"
+                    and not isinstance(value, bool)
+                ):
+                    raise ValueError(messages()["energy.invalidPriority"])
+                if field == "items" and section != ENERGY:
+                    _check_items(value, section, {})
+                    # 与上游保存流程一致，避免清空前后置步骤后又执行旧脚本。
+                    if "OneDragonCustomSteps" in template:
+                        self._write_item(
+                            config, template, "OneDragonCustomSteps", "items", []
+                        )
+                self._write_item(config, template, section, field, value)
+            elif key in option_keys and not (
+                ENERGY in template and key in _LEGACY_TARGETS
+            ):
                 self._write_item(config, template, OPTIONS_SECTION, key, value)
 
+        # 即使总开关关闭，显式写入的清单也不能带入上游的默认回退路径。
+        if ENERGY in template and (
+            any(key.startswith(f"{ENERGY}.") for key in options or {})
+            or _normalize_bool(
+                config.get(STEPS_SECTION, {})
+                .get("step_energy_allocation", {})
+                .get("value", True)
+            )
+        ):
+            assets = self._read_assets()
+            if assets is None:
+                raise ValueError(messages()["configError.assets"])
+            materials = _material_names(assets[2])
+            energy = _energy_config(config, template, assets[1], materials)
+            for field, choices in energy["preferences"].items():
+                if energy["values"][field] not in choices:
+                    raise ValueError(
+                        messages()["energy.invalidPreference"].format(
+                            field=messages()[f"panel.tasks.energy.{field}"]
+                        )
+                    )
+
         # 静态语义字段落两个流程级开关（模板键集过滤同款白名单）；
-        # auto_close_game 恒为 true——关闭游戏是后续脚本流程的前提，不设用户开关
+        # 3.3.3 使用动作列表。只关闭游戏，队列的其他收尾动作由宿主负责。
         if "change_account" in (template.get(OPTIONS_SECTION) or {}):
             self._write_item(
                 config, template, OPTIONS_SECTION, "change_account", run_all_accounts
@@ -444,7 +660,11 @@ class WheelAssetsConfigSurface:
                 template,
                 OPTIONS_SECTION,
                 "auto_close_game",
-                True,
+                ["关闭游戏"]
+                if isinstance(
+                    template[OPTIONS_SECTION]["auto_close_game"]["value"], list
+                )
+                else True,
             )
 
         # 恢复记录先落盘，避免异常退出后把临时覆盖误当作原生配置。
@@ -503,7 +723,7 @@ class WheelAssetsConfigSurface:
         for executable in (APP_EXE_NAME, REL_PYTHON_EXE):
             if not await process_tools.is_process_stopped(self.root_path / executable):
                 raise script_install.InstallUnsafeError(
-                    "奇想盒原生配置待恢复，请关闭奇想盒后重试"
+                    messages()["configError.pending"]
                 )
 
     async def restore_pending_overlay(self, *, finishing_run: bool = False) -> None:
@@ -523,7 +743,7 @@ class WheelAssetsConfigSurface:
                 if state["overlay_digest"] != current_digest:
                     if not finishing_run:
                         raise script_install.InstallUnsafeError(
-                            "奇想盒原生配置已有新修改，请在配置恢复中选取备份后重试"
+                            messages()["configError.modified"]
                         )
                     # 奇想盒可在本轮改写配置，记下退出时的版本供下次重试比对。
                     state["overlay_digest"] = current_digest
@@ -537,7 +757,7 @@ class WheelAssetsConfigSurface:
             raise
         except Exception as error:
             raise script_install.InstallUnsafeError(
-                f"奇想盒原生配置恢复失败，已保留恢复记录。请检查文件占用及写入权限后重试：{error}"
+                messages()["configError.recovery"].format(error=error)
             ) from error
         logger.info("已还原奇想盒运行前的原生配置")
 
@@ -548,7 +768,7 @@ class WheelAssetsConfigSurface:
 
         backup_dir = _utils_config_archive.get_backup_dir(self.backup_root(), ts)
         if backup_dir is None:
-            raise ValueError(f"奇想盒配置备份不存在: {ts}")
+            raise ValueError(messages()["preview.missing"].format(time=ts))
         return _utils_config_archive.dir_files(backup_dir)
 
     async def restore_entry(self, ts: str) -> None:
@@ -560,7 +780,11 @@ class WheelAssetsConfigSurface:
         self.snapshot_entry(force=True)
         src = self.backup_dir_files(ts).get(self.config_path.name)
         if src is None:
-            raise ValueError(f"奇想盒配置备份缺文件: {ts}/{self.config_path.name}")
+            raise ValueError(
+                messages()["preview.missing"].format(
+                    time=f"{ts}/{self.config_path.name}"
+                )
+            )
         _write_config_or_hint(self.config_path, src.read_bytes())
         if pending:
             self._overlay_journal.unlink()

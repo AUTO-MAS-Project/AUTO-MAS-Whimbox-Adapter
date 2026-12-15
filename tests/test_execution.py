@@ -89,10 +89,10 @@ async def test_proxy_result_or_cancel_restores_before_releasing_user_lock(
 
         script_file = tmp_path_factory.mktemp("custom-script") / "after.cmd"
         script_file.write_text("exit 0")
-        config.Info.IfScriptAfterTask = True
-        config.Info.ScriptAfterTask = script_file
+        config.info.if_script_after_task = True
+        config.info.script_after_task = script_file
         await config.commit()
-        assert config.Info.ScriptAfterTask == script_file
+        assert config.info.script_after_task == script_file
 
         async def inaccessible_script(path, task_name):
             # Network/permission failure in the actual executor's preflight.
@@ -172,7 +172,7 @@ async def test_proxy_result_or_cancel_restores_before_releasing_user_lock(
     expander.history.save_user_history.assert_awaited_once()
     assert user.info.status == ("已取消" if cancel else "完成")
     assert config.Data.ProxyTimes == (0 if cancel else 1)
-    assert config.Info.RemainedDay == (5 if cancel else 4)
+    assert config.info.remained_day == (5 if cancel else 4)
     if not cancel:
         assert config.Data.LastProxyDate.date() == datetime.now(tz=UTC4).date()
 
@@ -557,3 +557,198 @@ async def test_backend_exit_is_visible_while_game_is_still_retained(
         desktop.stop.assert_awaited()
     finally:
         desktop_process_target.reset(token)
+
+
+@pytest.fixture
+def energy_config(tmp_path):
+    from whimbox_adapter.tools import upstream
+
+    surface = upstream.WheelAssetsConfigSurface(tmp_path)
+    surface.assets_dir.mkdir(parents=True)
+    surface.config_path.parent.mkdir()
+    items = [
+        {
+            "id": "weekly",
+            "type": "weekly",
+            "target": ["A"],
+            "enabled": True,
+            "count": 1,
+        },
+        {
+            "id": "monster",
+            "type": "monster",
+            "target": "M",
+            "enabled": True,
+            "count": 1,
+        },
+        {"id": "zhaoxi", "type": "zhaoxi", "target": "", "enabled": True, "count": 1},
+    ]
+    template = {
+        "OneDragon": {
+            "realm_target": {"value": ["B"]},
+            "auto_close_game": {"value": []},
+        },
+        "OneDragonDefaultSteps": {
+            "step_dig": {"value": "true"},
+            "step_energy_allocation": {"value": "true"},
+        },
+        "OneDragonEnergyAllocation": {
+            "items": {"value": items},
+            "double_priority": {"value": "true"},
+            "material_cost": {"value": "most"},
+            "default_monster": {"value": "M"},
+            "default_bless": {"value": "B"},
+        },
+        "OneDragonCustomSteps": {"items": {"value": []}},
+        "OneDragonPostCustomSteps": {"items": {"value": []}},
+    }
+    choices = {
+        "realm_target": ["A", "B"],
+        "monster_target": ["M", "无畏心芒"],
+        "bless_target": ["B"],
+        "jihua_target": ["C"],
+    }
+    for file, data in (
+        ("default_config.json", template),
+        ("setting_options.json", choices),
+        ("material.json", {}),
+    ):
+        (surface.assets_dir / file).write_text(json.dumps(data))
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "demo.json").write_text(
+        json.dumps({"info": {"name": "macro-A", "type": "宏"}})
+    )
+    items[0]["target"] = ["B"]
+    template["OneDragonDefaultSteps"]["step_dig"]["value"] = "false"
+    template["OneDragonCustomSteps"]["items"]["value"] = [
+        {"id": "old", "type": "macro", "script_name": "old", "enabled": True}
+    ]
+    original = json.dumps(template).encode()
+    surface.config_path.write_bytes(original)
+    return surface, items, original
+
+
+@pytest.mark.parametrize(
+    "bad_item",
+    [
+        {"id": " weekly "},  # 上游去空格后与周本冲突，整份清单会被替换为默认值。
+        {"id": " "},
+        {"type": []},
+        {"target": "gone"},
+        {"count": True},
+        {"count": 0},
+        {"count": 100},
+        {"enabled": "false"},
+        {"type": "monster", "target": "无畏心芒", "count": 4},
+    ],
+)
+def test_invalid_energy_plan_never_reaches_disk(energy_config, bad_item):
+    surface, items, original = energy_config
+    items.append(
+        {
+            "id": "extra",
+            "enabled": True,
+            "type": "material",
+            "target": "C",
+            "count": 1,
+            **bad_item,
+        }
+    )
+    with pytest.raises(ValueError):
+        surface.materialize_overrides(
+            {}, {"OneDragonEnergyAllocation.items": items}, run_all_accounts=False
+        )
+    assert surface.config_path.read_bytes() == original
+    assert not surface.has_pending_overlay()
+
+
+@pytest.mark.parametrize(
+    "field, value",
+    [
+        ("double_priority", "false"),
+        ("default_monster", "removed"),
+        ("default_bless", None),
+        ("material_cost", "removed"),
+    ],
+)
+def test_invalid_energy_override_rejected_even_if_disabled(energy_config, field, value):
+    surface, _, original = energy_config
+    with pytest.raises(ValueError):
+        surface.materialize_overrides(
+            {"step_energy_allocation": False},
+            {f"OneDragonEnergyAllocation.{field}": value},
+            run_all_accounts=False,
+        )
+    assert surface.config_path.read_bytes() == original
+    assert not surface.has_pending_overlay()
+
+
+def test_energy_toggle_string_does_not_enable_a_disabled_step(energy_config):
+    surface, _, original = energy_config
+    with pytest.raises(ValueError):
+        surface.materialize_overrides(
+            {"step_energy_allocation": "false"}, {}, run_all_accounts=False
+        )
+    assert surface.config_path.read_bytes() == original
+    assert not surface.has_pending_overlay()
+
+
+def test_invalid_native_ids_are_rejected_in_catalog(energy_config):
+    surface, items, original = energy_config
+    data = json.loads(original)
+    items.extend([dict(items[1], id="run"), dict(items[1], id="run ")])
+    data["OneDragonEnergyAllocation"]["items"]["value"] = items
+    surface.config_path.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="ID"):
+        surface.read_catalog()
+
+
+async def test_energy_and_flow_use_native_values_and_restore(
+    energy_config, monkeypatch
+):
+    from whimbox_adapter.tools import upstream
+
+    surface, items, original = energy_config
+    catalog = surface.read_catalog()
+    assert not catalog.steps[0].enabled
+    assert not catalog.options
+    assert catalog.energy["values"]["items"][0]["target"] == ["B"]
+    assert catalog.scripts["macro"] == ["macro-A"]
+    flow = [
+        {"id": "custom1", "type": "macro", "script_name": "macro-A", "enabled": True}
+    ]
+    items[0]["enabled"] = False
+    overrides = {
+        "OneDragonEnergyAllocation.items": items,
+        "OneDragonEnergyAllocation.double_priority": False,
+        "OneDragonPostCustomSteps.items": flow,
+    }
+    surface.materialize_overrides({}, overrides, run_all_accounts=False)
+    actual = json.loads(surface.config_path.read_bytes())
+    assert actual["OneDragonEnergyAllocation"]["items"]["value"] == items
+    assert actual["OneDragonEnergyAllocation"]["double_priority"]["value"] == "false"
+    assert actual["OneDragonPostCustomSteps"]["items"]["value"] == flow
+    assert actual["OneDragon"]["auto_close_game"]["value"] == ["关闭游戏"]
+    assert surface.read_catalog().energy["values"]["items"][0]["enabled"]
+    monkeypatch.setattr(
+        upstream.process_tools, "is_process_stopped", AsyncMock(return_value=True)
+    )
+    await surface.restore_pending_overlay()
+    assert surface.config_path.read_bytes() == original
+    surface.materialize_overrides(
+        {}, {"OneDragonPostCustomSteps.items": []}, run_all_accounts=False
+    )
+    assert (
+        json.loads(surface.config_path.read_bytes())["OneDragonCustomSteps"]["items"][
+            "value"
+        ]
+        == []
+    )
+    await surface.restore_pending_overlay()
+    assert surface.config_path.read_bytes() == original
+    items[0]["target"] = ["gone"]
+    with pytest.raises(ValueError) as error:
+        surface.materialize_overrides({}, overrides, run_all_accounts=False)
+    assert str(error.value) == upstream.messages()["energy.invalidWeekly"]
+    assert surface.config_path.read_bytes() == original
+    assert not surface.has_pending_overlay()

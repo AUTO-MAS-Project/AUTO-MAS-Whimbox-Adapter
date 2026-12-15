@@ -33,17 +33,26 @@ AUTO-MAS 的奇想盒（无限暖暖）专项插件。
 
 插件调用奇想盒官方 `startOneDragon` 入口，消费其日志结果；保留原生配置、MAS 账号覆盖、配置备份恢复、后端更新和通知能力。
 
+## 配置与执行
+
+在托管设置中选择包含 `whimbox_app.exe` 的奇想盒安装目录。首次使用先运行一次奇想盒，完成后端安装。账号页的「设置本账号脚本配置」可打开原生界面，按键、模型和路线等设置由奇想盒维护。
+
+- 共享和独立配置均按账号保存显式修改。原生模式默认直接使用奇想盒配置，开启常规配置覆写后才临时写入账号选项。
+- 任务页按本机奇想盒的模板、可选项、当前 `configs/config.json` 和脚本目录展示一条龙流程、体力分配、前后置步骤和高级参数。修改体力清单会覆盖整份清单，恢复继承后再跟随原生设置。
+- 奇想盒 3.3.3 的周本和魔物目标来自体力清单。双倍活动和朝夕心愿可能按幻境偏好额外安排挑战。要排除额外挑战，可关闭双倍活动优先，并把不想补做的幻境偏好设为「不做」。清单内已启用的项目仍需单独关闭。
+- 账号的额外脚本由 MAS 在任务前后调用。任务页的路线与宏由奇想盒执行。报告保留上游分项结果，整个流程结束仍可能有个别步骤未完成。
+
+MAS 恢复池按账号保存一条龙开关和任务覆盖项，恢复时保留当前配置来源。原生恢复池按安装目录共享，恢复会替换该目录的 `configs/config.json`。临时覆写前先保存原文件，任务结束后还原。若文件被占用，请先关闭奇想盒再重试。
+
 ## 本地开发
 
-将仓库克隆到 AUTO-MAS 主仓的 `plugins/whimbox_adapter`。在主仓执行 `yarn dev`，然后在插件中心启用源码插件。前端目前随主程序构建，入口为主仓 `frontend/src/views/whimbox/entry.ts`；主程序尚不支持独立加载插件前端。
+当前适配器 `1.0.0b1` 依赖 `auto-mas-core==5.10.0b2.dev3`。将本仓库放入宿主的 `plugins/whimbox_adapter`，或将该目录链接到已有源码。避免同时加载两份同名插件。在宿主 `frontend/` 下执行 `yarn dev`，然后在插件中心检查启用状态。
 
-旧托管仍使用 `WhimboxConfig` / `WhimboxUserConfig` 类型及原有 UID。插件在激活时将 `UserData` 转为 `users`，不重建账号。禁用沿用宿主语义，会删除本插件的托管和账号；操作前应先备份。
-
-账号覆盖写入前会保存原生配置。若配置恢复失败，解除文件占用后可重试，MAS 会先恢复原生配置再启动任务。若原生配置已有新修改，请在配置恢复中选择所需备份，恢复时会先存底。若 MAS 无法确认奇想盒进程已退出，请先关闭奇想盒再重启 MAS。
+宿主按 [UI 清单](src/whimbox_adapter/ui/manifest.json) 加载插件包中的原生 Vue 面板。翻译由 [插件词表](src/whimbox_adapter/i18n/) 提供。面板跟随当前界面语言，后端生成的标签、备份预览及账号统计使用桌面端保存的语言，未设置时跟随系统。新增的上游字段使用原始名称，游戏目标、脚本名和日志按原文传递。
 
 ## 验证与构建
 
-使用与本插件匹配的 AUTO-MAS 源码及开发依赖。设置 `AUTO_MAS_HOST_SOURCE` 为主仓绝对路径，然后执行：
+使用与本插件匹配的 AUTO-MAS 源码及开发依赖。设置 `AUTO_MAS_HOST_SOURCE` 为主仓绝对路径，然后执行以下命令。
 
 ```powershell
 python -m pytest tests -q
@@ -52,15 +61,15 @@ python -m ruff format --check src tests
 uv build
 ```
 
-本次迁移未改变上游游戏执行与结果判定语义。真实游戏、管理员授权和线上更新需在装有奇想盒的 Windows 环境验收。
+测试会检查简中、繁中、英语、日语、德语和瑞典语的键、占位符和 wheel 资源，再用宿主支持的语言验证实际加载。工作流固定的 dev3 宿主只支持简中、英语和日语。真实游戏、管理员授权和线上更新需在装有奇想盒的 Windows 环境验收。
 
 ## 发布
 
 发行记录见 [CHANGELOG.md](CHANGELOG.md)。发包前将本版说明移入对应版本的小节，使用 `## [版本] - YYYY-MM-DD` 作为标题。插件市场按 PyPI 发行版本收录更新日志。
 
-奇想盒适配器 0.1.3 起需要 SDK `>=5.10.0b2,<6`。AUTO-MAS 5.10.0-beta.1 可继续使用 0.1.2。桌面分身依赖宿主提供相应的会话能力。插件市场使用随宿主提供的 SDK，独立使用 pip 安装需要另行提供兼容的 SDK wheel。
+AUTO-MAS 5.10.0-beta.1 使用适配器 0.1.2。当前候选包须与上文指定的 SDK 配套。宿主负责提供 SDK，独立安装时需准备同版本 SDK wheel。
 
-分支推送和 PR 会构建并校验 wheel 与源码包。首次上传使用 PyPI [pending Trusted Publisher](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/)，配置如下。
+分支推送和 PR 会构建并校验 wheel 与源码包。上传通过 PyPI [Trusted Publishing](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/) 完成。
 
 | 字段 | 值 |
 | --- | --- |

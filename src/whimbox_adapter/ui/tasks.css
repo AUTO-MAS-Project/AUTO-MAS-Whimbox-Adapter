@@ -1,209 +1,124 @@
 @scope (.mas-plugin-root[data-plugin-id="whimbox_adapter"]) {
-  .whimbox-task-section {
-    margin-bottom: 12px;
-  }
-
-  .whimbox-task-section:last-child {
-    margin-bottom: 0;
-  }
-
-  .whimbox-task-header {
-    display: flex;
-    align-items: center;
-    margin-bottom: 6px;
-    padding-bottom: 8px;
-    border-bottom: 2px solid var(--ant-color-border-secondary);
-  }
-
-  .whimbox-task-header h3 {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    margin: 0;
-    font-size: 20px;
-    font-weight: 700;
+  .whimbox-tasks-panel {
+    container-type: inline-size;
     color: var(--ant-color-text);
+    margin-bottom: 20px;
+    --wb-line: var(--ant-color-border-secondary);
+    --wb-muted: var(--ant-color-text-secondary);
+    --wb-primary: var(--ant-color-primary);
   }
 
-  .whimbox-task-header h3::before {
-    content: '';
-    width: 4px;
-    height: 24px;
-    border-radius: 2px;
-    background: linear-gradient(135deg, var(--ant-color-primary), var(--ant-color-primary-hover));
+  .wb-heading, .wb-tab, .wb-head, .wb-head h3, .wb-line, .wb-toolbar, .wb-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
   }
 
-  .whimbox-version-tag,
-  .whimbox-pane-title,
-  .whimbox-option-label {
+  .wb-heading h3, .wb-head h3, .wb-toolbar h3 {
+    margin: 0;
+    color: var(--ant-color-text-heading);
+    font-size: 16px;
     font-weight: 600;
   }
 
-  .whimbox-step-list {
-    display: flex;
-    flex-direction: column;
-    margin: 0;
-    padding: 0;
-    list-style: none;
+  .wb-heading h3 {
+    font-size: 18px;
+    border-inline-start: 4px solid var(--wb-primary);
+    padding-inline-start: 10px;
+    line-height: 1.2;
   }
 
-  .whimbox-step-row {
-    display: flex;
+  .wb-heading { margin-bottom: 10px; }
+  .wb-tab { font-size: 15px; gap: 7px; }
+  .wb-tab .anticon { margin: 0; font-size: 16px; }
+  .wb-head h3, .wb-toolbar h3, .wb-name { flex: 1; min-width: 0; }
+  .wb-head h3 .anticon { color: var(--wb-primary); font-size: 18px; }
+  .wb-head { border-bottom: 1px solid var(--wb-line); padding-bottom: 12px; margin-bottom: 14px; }
+  .wb-line { min-height: 46px; justify-content: space-between; }
+  .wb-index, .wb-muted, .wb-count, .wb-empty { color: var(--wb-muted); font-size: 13px; }
+  .wb-index { min-width: 18px; font-variant-numeric: tabular-nums; }
+  .wb-steps, .wb-run, .wb-groups, .wb-prefs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 24px;
+  }
+
+  .wb-run {
+    background: var(--ant-color-fill-quaternary);
+    padding: 4px 16px;
+    border-radius: 9px;
+    align-items: center;
+  }
+
+  .wb-steps { margin-top: 8px; padding: 0 16px; }
+  .wb-steps .wb-line { min-height: 52px; border-bottom: 1px solid var(--wb-line); }
+  .wb-steps .wb-line:nth-last-child(-n+2) { border: none; }
+  .wb-groups { gap: 18px; }
+  .wb-group { min-width: 0; padding: 18px 20px; border: 1px solid var(--wb-line); border-radius: 10px; }
+  .wb-group .wb-line > :is(.ant-select,.ant-input,.ant-input-number) { width: 42%; }
+  .wb-group .wb-line > .ant-input-number { max-width: 118px; }
+  .wb-checks { display: flex; flex-wrap: wrap; gap: 8px; }
+  .wb-multi .wb-checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 172px), 1fr)); gap: 10px; }
+  .wb-multi { margin: 10px 0; }
+  .wb-multi .wb-name { margin-bottom: 8px; }
+  .wb-checks .ant-checkbox-wrapper {
+    margin: 0;
+    padding: 7px 10px;
+    align-items: center;
+    border-radius: 7px;
+    border: 1px solid var(--ant-color-border);
+    transition: background-color .15s, border-color .15s;
+  }
+
+  .wb-checks .ant-checkbox-wrapper-checked {
+    border-color: var(--ant-color-primary-border);
+    color: var(--ant-color-primary-text);
+    background: var(--ant-color-primary-bg);
+  }
+
+  .wb-checks .ant-checkbox-wrapper:not(.ant-checkbox-wrapper-disabled):hover { border-color: var(--wb-primary); }
+  .wb-toolbar { margin: 0 0 12px; flex-wrap: wrap; }
+  .wb-energy { border: 1px solid var(--wb-line); border-radius: 10px; }
+  .wb-energy + .wb-toolbar { margin-top: 20px; }
+  .wb-energy-row {
+    display: grid;
+    grid-template-columns: 48px 108px minmax(0,1fr) 132px 100px;
     align-items: center;
     gap: 12px;
-    min-height: 52px;
-    padding: 6px 4px;
-    border-bottom: 1px solid var(--ant-color-border-secondary);
+    padding: 10px 16px;
+    min-height: 57px;
   }
 
-  .whimbox-step-row:last-child {
-    border-bottom: 0;
+  .wb-energy-row > * { min-width: 0; }
+  .wb-energy-row > .ant-switch { justify-self: start; min-width: 44px; }
+  .wb-energy-row + .wb-energy-row { border-top: 1px solid var(--wb-line); }
+  .wb-energy-row :is(.ant-select,.ant-input-number), .wb-pref .ant-select { width: 100%; }
+  .wb-thead { background: var(--ant-color-fill-quaternary); color: var(--wb-muted); min-height: 36px; padding-block: 8px; font-size: 13px; }
+  .wb-thead span:last-child { text-align: right; }
+  .wb-off { color: var(--wb-muted); background: var(--ant-color-fill-quaternary); }
+  .wb-actions { gap: 4px; justify-content: flex-end; }
+  .wb-prefs { grid-template-columns: repeat(3, minmax(0,1fr)); gap: 12px; }
+  .wb-pref .wb-line { min-height: 30px; font-size: 13px; color: var(--wb-muted); }
+  .wb-flow { display: grid; grid-template-columns: 44px 88px minmax(0,1fr) 86px; align-items: center; gap: 8px; margin-top: 10px; }
+  .wb-flow .ant-select { min-width: 0; }
+  .wb-empty { padding: 20px; border-radius: 8px; text-align: center; border: 1px dashed var(--ant-color-border); }
+
+  @container (max-width: 840px) {
+    .wb-groups { grid-template-columns: 1fr; }
+    .wb-energy-row { grid-template-columns: 46px 84px minmax(0, 1fr) 114px 86px; gap: 8px; padding-inline: 10px; }
   }
 
-  .whimbox-task-toggle {
-    flex: 0 0 44px;
-    display: flex;
-    align-items: center;
-  }
-
-  .whimbox-step-index {
-    flex: 0 0 auto;
-    min-width: 20px;
-    font-size: 13px;
-    font-variant-numeric: tabular-nums;
-    color: var(--ant-color-text-tertiary);
-    text-align: right;
-  }
-
-  .whimbox-step-name {
-    font-size: 15px;
-    font-weight: 600;
-    color: var(--ant-color-text);
-  }
-
-  .whimbox-step-row.is-off .whimbox-step-name {
-    color: var(--ant-color-text-secondary);
-  }
-
-  .whimbox-task-help {
-    margin-left: -6px;
-    color: var(--ant-color-text-tertiary);
-    font-size: 13px;
-    cursor: help;
-    transition: color 0.3s ease;
-  }
-
-  .whimbox-task-help:hover {
-    color: var(--ant-color-primary);
-  }
-
-  .whimbox-task-hint {
-    display: block;
-    margin-top: 8px;
-    font-size: 12px;
-  }
-
-  .whimbox-config-pane {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    max-height: 560px;
-    overflow-y: auto;
-    padding: 0 8px 8px 0;
-  }
-
-  .whimbox-config-pane--options {
-    max-height: none;
-    overflow-y: visible;
-  }
-
-  .whimbox-pane-header {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 0 4px 8px;
-    margin-bottom: 4px;
-    border-bottom: 1px solid var(--ant-color-border-secondary);
-  }
-
-  .whimbox-pane-title {
-    color: var(--ant-color-text);
-    font-size: 15px;
-  }
-
-  .whimbox-task-empty {
-    padding: 16px 0;
-  }
-
-  .whimbox-option-groups {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-  }
-
-  .whimbox-option-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-start;
-    gap: 8px 20px;
-  }
-
-  .whimbox-option-tile {
-    flex: 0 1 auto;
-    min-width: min(100%, 240px);
-    max-width: 100%;
-    margin-bottom: 12px !important;
-  }
-
-  .whimbox-option-tile--int {
-    min-width: min(100%, 180px);
-  }
-
-  .whimbox-option-tile--bool {
-    min-width: min(100%, 220px);
-  }
-
-  .whimbox-option-tile--multi_select {
-    min-width: min(100%, 340px);
-  }
-
-  .whimbox-option-tile .ant-form-item-control {
-    max-width: 320px;
-  }
-
-  .whimbox-option-tile--multi_select .ant-form-item-control {
-    max-width: 420px;
-  }
-
-  :is(.whimbox-option-tile--int, .whimbox-option-tile--bool) .ant-form-item-control {
-    max-width: none;
-  }
-
-  .whimbox-option-label {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    color: var(--ant-color-text);
-    font-size: 14px;
-  }
-
-  .whimbox-full-width {
-    width: 100%;
-  }
-
-  .whimbox-task-input {
-    border: 2px solid var(--ant-color-border);
-    border-radius: 8px;
-    background: var(--ant-color-bg-container);
-    transition: all 0.3s ease;
-  }
-
-  .whimbox-task-input:is(:hover, :focus) {
-    border-color: var(--ant-color-primary-hover);
-    box-shadow: 0 0 0 4px rgba(24, 144, 255, 0.1);
-  }
-
-  .whimbox-task-alert {
-    margin: 12px 0 16px;
+  @container (max-width: 640px) {
+    .wb-steps, .wb-run, .wb-prefs { grid-template-columns: 1fr; }
+    .wb-steps .wb-line:nth-last-child(2) { border-bottom: 1px solid var(--wb-line); }
+    .wb-tab .anticon, .wb-thead { display: none; }
+    .wb-energy-row { grid-template-columns: 44px minmax(0,1fr) 112px; }
+    .wb-target { grid-column: 1 / -1; grid-row: 2; }
+    .wb-count { grid-column: 3; grid-row: 1; }
+    .wb-energy-row .wb-actions { grid-column: 1 / -1; }
+    .wb-group { padding: 14px; }
+    .wb-flow { grid-template-columns: 44px minmax(0,1fr) 86px; }
+    .wb-flow > :nth-child(3) { grid-row: 2; grid-column: 1 / -1; }
   }
 }
