@@ -1,5 +1,5 @@
 var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
-  const { vue, antd, ui, blocks, icons, controls } = globalThis.__AUTO_MAS_HOST__
+  const { vue, antd, ui, blocks, icons, controls, host } = globalThis.__AUTO_MAS_HOST__
   const { computed, defineComponent, h, nextTick, reactive, ref } = vue
   const runLimits = [
     ['ProxyTimesLimit', 'daily'],
@@ -10,7 +10,8 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
   return defineComponent({
     name: 'WhimboxScriptSettings',
     props: { panel: { type: Object, required: true } },
-    setup({ panel }) {
+    setup(props) {
+      const panel = host?.usePanel?.(props.panel, { checkpoint: true }) ?? props.panel
       const t = key => panel.t(`panel.script.${key}`)
       const edits = reactive({})
       const errors = reactive({})
@@ -18,6 +19,7 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
       const manualInput = ref(null)
       const disabled = computed(() => panel.locked.value || panel.busy.value)
       const read = (group, field) => panel.values.value[group]?.[field]
+      let pathToCheck
 
       function draftValue(group, field) {
         const key = `${group}.${field}`
@@ -25,6 +27,7 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
       }
 
       function editValue(group, field, value) {
+        if (panel.editPhase) return save(group, field, value)
         edits[`${group}.${field}`] = value
         delete errors[`${group}.${field}`]
       }
@@ -37,19 +40,20 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
           delete edits[key]
           return true
         }
-        if (group === 'Info' && field === 'Name' && !value?.trim()) {
+        if (!panel.editPhase && group === 'Info' && field === 'Name' && !value?.trim()) {
           errors[key] = t('namePlaceholder')
           return false
         }
         const pending = edits[key]
+        if (panel.editPhase && key === 'Info.RootPath') pathToCheck = value
         try {
-          const result = await panel.saveConfig([{ group, field, value }], 'commit')
+          const result = await panel.saveConfig([{ group, field, value }], panel.editPhase ?? 'commit')
           if (result.ok) {
             if (edits[key] === pending) delete edits[key]
             delete errors[key]
             return true
           }
-          if (field === 'RootPath' && read(group, field) === value) {
+          if (!panel.editPhase && field === 'RootPath' && read(group, field) === value) {
             await panel.saveConfig([{ group, field, value: previous }], 'draft')
           }
           errors[key] = result.fieldErrors?.[key] || result.message || t('saveFailed')
@@ -71,14 +75,18 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
             await nextTick()
             manualInput.value?.focus()
           } else if (picked.path) {
-            await savePath(picked.path)
+            if (panel.editPhase || await validPath(picked.path)) await save('Info', 'RootPath', picked.path)
           }
         } catch (error) {
           errors['Info.RootPath'] = error.message || t('saveFailed')
         }
       }
 
-      async function savePath(path) {
+      async function validPath(path) {
+        if (!path?.trim()) {
+          errors['Info.RootPath'] = t('pathPlaceholder')
+          return false
+        }
         try {
           const result = await panel.request('POST', '/whimbox/validate-install-path', {
             scriptId: panel.target.scriptId,
@@ -88,7 +96,8 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
             errors['Info.RootPath'] = result.data?.message || t('saveFailed')
             return false
           }
-          return await save('Info', 'RootPath', path)
+          delete errors['Info.RootPath']
+          return true
         } catch (error) {
           errors['Info.RootPath'] = error.message || t('saveFailed')
           return false
@@ -97,12 +106,27 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
 
       async function saveManualPath() {
         if (manualPath.value === null) return
-        const value = manualPath.value.trim()
-        if (!value) {
-          errors['Info.RootPath'] = t('pathPlaceholder')
+        if (panel.editPhase) {
+          if (await panel.checkpoint()) manualPath.value = null
           return
         }
-        if (await savePath(value)) manualPath.value = null
+        const path = manualPath.value.trim()
+        if (await validPath(path) && await save('Info', 'RootPath', path)) manualPath.value = null
+      }
+
+      if (panel.editPhase) {
+        // 手输和选择目录都只改草稿。提交前再检查，避免旧目录失效时挡住无关编辑。
+        panel.registerBeforeLeave(async ({ signal }) => {
+          if (!read('Info', 'Name')?.trim()) return false
+          const path = read('Info', 'RootPath')
+          if (pathToCheck === undefined || path !== pathToCheck) return true
+          const trimmed = path.trim()
+          if (!(await validPath(trimmed)) || signal.aborted || read('Info', 'RootPath') !== path) return false
+          if (trimmed !== path && !(await save('Info', 'RootPath', trimmed))) return false
+          pathToCheck = undefined
+          return true
+        }, { checkpoint: true })
+        vue.watch(() => read('Info', 'RootPath'), () => { delete errors['Info.RootPath'] })
       }
 
       const fieldLabel = (text, hint) => h(ui.FieldLabelWithHint, { text, hint, variant: 'form' })
@@ -113,7 +137,8 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
 
       function item(group, field, label, control, required = false) {
         const key = `${group}.${field}`
-        const error = errors[key] || panel.fieldErrors.value?.[key]
+        const emptyName = panel.editPhase && key === 'Info.Name' && !read(group, field)?.trim()
+        const error = emptyName ? t('namePlaceholder') : errors[key] || panel.fieldErrors.value?.[key]
         return h(antd.FormItem, {
           required,
           validateStatus: error ? 'error' : undefined,
@@ -142,11 +167,14 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
           default: () => [
             h(antd.Input, {
               ref: manualInput,
-              value: manualPath.value,
+              value: panel.editPhase ? path : manualPath.value,
               size: 'large',
               placeholder,
               disabled: disabled.value,
-              'onUpdate:value': value => { manualPath.value = value },
+              'onUpdate:value': value => {
+                if (panel.editPhase) return save('Info', 'RootPath', value)
+                manualPath.value = value
+              },
               onPressEnter: saveManualPath,
             }),
             h(antd.Button, { size: 'large', disabled: disabled.value, onClick: saveManualPath }, {
@@ -164,7 +192,7 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
             value: draftValue('Info', 'Name'),
             disabled: disabled.value,
             'onUpdate:value': value => editValue('Info', 'Name', value),
-            onBlur: () => void save('Info', 'Name'),
+            onBlur: () => !panel.editPhase && save('Info', 'Name'),
           }), true)),
           column(16, () => item('Info', 'RootPath', fieldLabel(t('path'), t('pathHint')), renderPath(), true)),
         ]))
@@ -179,8 +207,19 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
           precision: hardTimeout ? 0 : undefined,
           value: draftValue('Run', field),
           disabled: disabled.value,
-          'onUpdate:value': value => editValue('Run', field, value),
+          'onUpdate:value': value => {
+            // 清空总时限时仍在失焦后恢复上次有效值，不把空值交给后端转成 1 分钟。
+            if (panel.editPhase && hardTimeout && value == null) {
+              edits['Run.HardTimeLimit'] = null
+              return
+            }
+            return editValue('Run', field, value)
+          },
           onBlur: () => {
+            if (panel.editPhase) {
+              delete edits[`Run.${field}`]
+              return
+            }
             const value = draftValue('Run', field)
             void save('Run', field, hardTimeout && value == null ? read('Run', field) : value)
           },
