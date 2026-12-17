@@ -1,5 +1,5 @@
 var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
-  const { vue, antd, ui, controls, icons = {} } = globalThis.__AUTO_MAS_HOST__
+  const { vue, antd, ui, controls, icons = {}, host } = globalThis.__AUTO_MAS_HOST__
   const { defineComponent, h, ref, shallowRef, computed, watch } = vue
 
   function parseJson(raw, fallback) {
@@ -23,7 +23,8 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
   return defineComponent({
     name: 'WhimboxTasksPanel',
     props: { panel: { type: Object, required: true } },
-    setup({ panel }) {
+    setup(props) {
+      const panel = host?.usePanel?.(props.panel, { checkpoint: true }) ?? props.panel
       const t = panel.t
       const savingStep = ref(false)
       const blankOption = ref(null)
@@ -39,20 +40,22 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
       const stepsEnabled = computed(() => nativeOnly.value ? {} : parseJson(task.value.Tasks, {}))
       let attempt
 
-      async function write(field, value, phase = 'commit', group = 'Task') {
+      async function write(field, value, phase = panel.editPhase ?? 'commit', group = 'Task') {
+        // 未交接的选项由下方的重试提示处理。
+        const report = phase === 'commit' || field !== 'Options'
         try {
           const result = await panel.saveConfig([{ group, field, value }], phase)
-          if (!result.ok && phase === 'commit') panel.notify('error', result.message || t('panel.tasks.saveFailed'))
+          if (!result.ok && report) panel.notify('error', result.message || t('panel.tasks.saveFailed'))
           return result.ok
         } catch (error) {
-          if (phase === 'commit') panel.notify('error', error.message || t('panel.tasks.saveFailed'))
+          if (report) panel.notify('error', error.message || t('panel.tasks.saveFailed'))
           return false
         }
       }
 
       async function saveStep(key, value) {
         if (disabled.value) return
-        savingStep.value = true
+        savingStep.value = !panel.editPhase
         try {
           const next = { ...stepsEnabled.value, [key]: value }
           if (value === null) delete next[key]
@@ -90,13 +93,14 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
       }
 
       async function commitOptions() {
-        if (await handoffOptions() && !pendingOptions.value && !disabled.value) {
+        if (await handoffOptions() && !panel.editPhase && !pendingOptions.value && !disabled.value) {
           await write('Options', task.value.Options)
         }
       }
 
       watch(disabled, locked => { if (!locked) return handoffOptions() })
-      panel.registerBeforeLeave?.(() => {
+      panel.registerBeforeLeave?.(async () => {
+        if (panel.editPhase && attempt) await attempt.result
         if (!pendingOptions.value) return true
         try {
           panel.notify('warning', t('panel.tasks.unstagedOptions'))
@@ -104,7 +108,7 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
           console.warn(error)
         }
         return false
-      })
+      }, { checkpoint: true })
 
       function renderOptionControl(option) {
         const effective = options.value[option.key] ?? option.default
@@ -259,7 +263,7 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
             h('div', { class: 'wb-line' }, [
               h('span', { class: 'wb-name' }, label('loop')),
               toggle(label('loop'), nativeOnly.value ? cat.run_all_accounts : panel.values.value.OneDragon?.IfRunAllAccounts,
-                flag => write('IfRunAllAccounts', flag, 'commit', 'OneDragon')),
+                flag => write('IfRunAllAccounts', flag, panel.editPhase ?? 'commit', 'OneDragon')),
             ]),
             h('div', { class: 'wb-line' }, [
               h('span', { class: 'wb-name' }, label('closeGame')),

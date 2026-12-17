@@ -7,7 +7,7 @@ from copy import deepcopy
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated, Any, Literal, cast
+from typing import Annotated, Any, Literal, Self, cast
 
 from auto_mas_core import (
     DeclarativeBlock,
@@ -30,6 +30,7 @@ from auto_mas_core.host.config import (
     ui,
     virtual_field,
 )
+from auto_mas_core.host.config_errors import ConfigAggregateError
 from auto_mas_core.host.config_types import (
     FilePath,
     FolderPath,
@@ -327,12 +328,29 @@ class WhimboxConfig(ScriptEntry):
         return None if surface.check_install() else surface.upstream_version()
 
     @staticmethod
-    def validate_root_path(_script: WhimboxConfig, event: FieldChangeEvent) -> None:
+    def _invalid_root_path() -> ConfigAggregateError:
+        from .tools.upstream import APP_EXE_NAME
+
+        error = ValueError(messages()["install.missing"].format(exe=APP_EXE_NAME))
+        return ConfigAggregateError([error], field_path=("Info", "RootPath"))
+
+    def validate_update(self, data: dict[str, Any]) -> Self:
+        updated = super().validate_update(data)
+        # FolderPath 会把无效输入转成 None。只有明确传入 null 才是清空目录。
+        if (
+            data.get("Info", {}).get("RootPath") is not None
+            and updated.Info.RootPath is None
+        ):
+            raise self._invalid_root_path()
+        return updated
+
+    @staticmethod
+    def validate_root_path(script: WhimboxConfig, event: FieldChangeEvent) -> None:
         from .tools.upstream import APP_EXE_NAME
 
         path = cast(Path | None, event.value)
         if path is not None and not (path / APP_EXE_NAME).is_file():
-            raise ValueError(messages()["install.missing"].format(exe=APP_EXE_NAME))
+            raise script._invalid_root_path()
 
     class RunFields(ConfigGroup):
         HardTimeLimit: Annotated[int, Field(ge=1, le=9999), none_as(1)] = Field(

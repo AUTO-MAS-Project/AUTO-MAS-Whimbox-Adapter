@@ -1,5 +1,5 @@
 var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
-  const { vue, antd, blocks } = globalThis.__AUTO_MAS_HOST__
+  const { vue, antd, blocks, host } = globalThis.__AUTO_MAS_HOST__
   const blockProps = blocks?.BasicInfoBlock?.props
   // 旧版宿主缺少基本信息块时使用动态表单。
   const supportsBasicInfo = Array.isArray(blockProps)
@@ -18,7 +18,8 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
   return defineComponent({
     name: 'WhimboxBasicInfoPanel',
     props: { panel: { type: Object, required: true } },
-    setup({ panel }) {
+    setup(props) {
+      const panel = host?.usePanel?.(props.panel, { checkpoint: true }) ?? props.panel
       const infoPanel = {
         ...panel,
         groups: computed(() =>

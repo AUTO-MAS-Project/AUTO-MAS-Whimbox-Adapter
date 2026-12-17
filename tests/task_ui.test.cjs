@@ -1,29 +1,46 @@
 const assert = require('node:assert/strict')
 const { readFileSync } = require('node:fs')
+const { dirname, join } = require('node:path')
 const test = require('node:test')
 const { runInNewContext } = require('node:vm')
 
-const source = readFileSync(process.argv[2], 'utf8')
-
-function mountTasks() {
+function mountPanel(page = 'tasks', checkpoint = false) {
+  const source = readFileSync(join(dirname(process.argv[2]), page + '.js'), 'utf8')
   const h = (type, props, children) => ({ type, props, children })
   const ref = value => ({ value })
   const watchers = []
   const vue = {
     h,
     ref,
+    reactive: value => value,
+    nextTick: () => Promise.resolve(),
     shallowRef: ref,
     computed: get => ({ get value() { return get() } }),
     defineComponent: declaration => declaration,
     watch: (source, callback) => watchers.push(() => callback(source.value)),
   }
-  const antd = new Proxy({}, { get: (_, name) => name })
-  const tasks = runInNewContext(source + '\n__AUTO_MAS_PLUGIN_MODULE__', {
-    __AUTO_MAS_HOST__: { vue, antd, blocks: {}, ui: {}, controls: {} },
+  const antd = new Proxy({}, { get: (_, name) => name === 'Space' ? { Compact: 'Compact' } : name })
+  const blocks = { BasicInfoBlock: { props: ['heading'] }, ConfigSourceBlock: 'source',
+    GameBindingBlock: 'binding', DeclarativeGroup: 'group' }
+  const host = checkpoint ? {
+    usePanel(panel, options) {
+      assert.equal(options.checkpoint, true)
+      return { ...panel, editPhase: 'draft' }
+    },
+  } : undefined
+  const component = runInNewContext(source + '\n__AUTO_MAS_PLUGIN_MODULE__', {
+    __AUTO_MAS_HOST__: { vue, antd, blocks, ui: antd, controls: {}, icons: {}, host },
   })
   const writes = []
+  const phases = []
   const persisted = {
+    Info: { Name: 'Whimbox', RootPath: 'old' },
+    Run: { HardTimeLimit: 90, ProxyTimesLimit: 3, UseAdmin: true },
+    Update: { TakeoverEnabled: true },
+    OneDragon: { IfRunAllAccounts: false },
+    info: { mode: 'shared' },
     Task: {
+      Tasks: '{}',
       Options: '{"count":2,"other":true}',
       Catalog: JSON.stringify({ options: [
         { key: 'count', field_type: 'int', default: 1 },
@@ -34,14 +51,26 @@ function mountTasks() {
   }
   let leaveGuard
   const panel = {
+    target: { scriptId: 's' },
+    groups: ref([]),
     locked: ref(false),
     busy: ref(false),
     values: ref(structuredClone(persisted)),
     fieldErrors: ref({}),
     t: key => key,
     notify() { if (this.rejectNotice) throw new Error('notification unavailable') },
-    registerBeforeLeave(guard) { leaveGuard = guard },
+    registerBeforeLeave(guard, options) {
+      if (checkpoint) assert.equal(options.checkpoint, true)
+      leaveGuard = guard
+    },
+    pickPath: async () => ({ code: 'unavailable' }),
+    async request(method, path, body) {
+      assert.equal(checkpoint, false)
+      assert.equal(path, '/whimbox/validate-install-path')
+      return { ok: true, data: { code: body.path === 'valid folder' ? 200 : 400 } }
+    },
     async saveConfig(changes, phase) {
+      phases.push(phase)
       if (phase === 'draft' && this.draftBarrier) await this.draftBarrier
       if (this.locked.value || this.busy.value) return { ok: false, message: 'read only' }
       const copied = JSON.parse(JSON.stringify(changes))
@@ -54,7 +83,7 @@ function mountTasks() {
       return { ok: true }
     },
   }
-  const render = tasks.setup({ panel })
+  const render = component.setup({ panel })
   function* nodes(node) {
     if (!node) return
     if (Array.isArray(node)) {
@@ -68,8 +97,10 @@ function mountTasks() {
   return {
     panel,
     writes,
+    phases,
     persisted,
-    control(type) { return [...nodes(render())].find(node => node.type === type)?.props },
+    control(type, index = 0) { return [...nodes(render())].filter(node => node.type === type)[index]?.props },
+    guard() { return leaveGuard({ signal: new AbortController().signal }) },
     setLocked(locked) {
       panel.locked.value = locked
       return Promise.all(watchers.map(update => update()))
@@ -86,8 +117,87 @@ function mountTasks() {
   }
 }
 
+test('stages consecutive step, loop and option changes without a write on blur', async () => {
+  const { panel, control, phases, guard } = mountPanel('tasks', true)
+  const { Task, OneDragon } = panel.values.value
+  const options = Task.Catalog
+  Task.Catalog = JSON.stringify({ steps: [{ key: 'first' }, { key: 'second' }] })
+  const first = control('Switch', 1).onChange(false)
+  assert.equal(control('Switch', 2).disabled, false)
+  await control('Switch', 2).onChange(true)
+  await first
+  await control('Switch').onChange(true)
+  assert.deepEqual(JSON.parse(Task.Tasks), { first: false, second: true })
+  assert.equal(OneDragon.IfRunAllAccounts, true)
+  Task.Catalog = options
+  control('InputNumber')['onUpdate:value'](0)
+  await control('InputNumber').onBlur()
+  await control('Switch').onChange(false)
+  await control('Select').onChange('b')
+  assert.equal(await guard(), true)
+  assert.deepEqual(JSON.parse(Task.Options), { count: 0, other: false, target: 'b' })
+  assert.deepEqual(phases, Array(6).fill('draft'))
+})
+
+test('passes the checkpoint panel to host account and game controls', () => {
+  const basic = mountPanel('basic-info', true)
+  assert.equal(basic.control('source').panel.editPhase, 'draft')
+  basic.panel.values.value.info.mode = 'native'
+  assert.equal(basic.control('source').showQuickConfig, true)
+  assert.equal(mountPanel('script', true).control('binding').panel.editPhase, 'draft')
+})
+
+test('leaves installation path validation to the host submission, including after a revert', async () => {
+  const { panel, control, guard, phases } = mountPanel('script', true)
+  const { Info, Run, Update } = panel.values.value
+  await control('Input')['onUpdate:value'](' ')
+  assert.equal(await guard(), false)
+  await control('Input')['onUpdate:value']('new name')
+  control('Input').onBlur()
+  control('InputNumber')['onUpdate:value'](null)
+  control('InputNumber').onBlur()
+  assert.equal(control('InputNumber').value, 90)
+  await control('InputNumber', 1)['onUpdate:value'](0)
+  control('Select').onChange(false)
+  control('Switch').onChange(false)
+  assert.equal(Info.Name, 'new name')
+  assert.equal(Run.ProxyTimesLimit, 0)
+  assert.equal(Run.UseAdmin, false)
+  assert.equal(Update.TakeoverEnabled, false)
+  assert.equal(await guard(), true)
+  await control('PathPickerField').onPick()
+  await control('Input', 1)['onUpdate:value']('missing')
+  assert.equal(await guard(), true)
+  assert.equal(Info.RootPath, 'missing')
+  await control('Input', 1)['onUpdate:value']('old')
+  assert.equal(await guard(), true)
+  assert.equal(Info.RootPath, 'old')
+  assert.ok(phases.every(phase => phase === 'draft'))
+})
+
+test('older hosts still check a manual path before committing it', async () => {
+  const { control, phases, persisted } = mountPanel('script')
+  await control('PathPickerField').onPick()
+  control('Input', 1)['onUpdate:value']('missing')
+  await control('Button').onClick()
+  assert.deepEqual(phases, [])
+  control('Input', 1)['onUpdate:value'](' valid folder ')
+  await control('Button').onClick()
+  assert.equal(persisted.Info.RootPath, 'valid folder')
+  assert.deepEqual(phases, ['commit'])
+})
+
+test('older hosts keep committing script settings on blur', async () => {
+  const { control, persisted, phases } = mountPanel('script')
+  control('Input')['onUpdate:value']('renamed')
+  assert.equal(persisted.Info.Name, 'Whimbox')
+  await control('Input').onBlur()
+  assert.equal(persisted.Info.Name, 'renamed')
+  assert.deepEqual(phases, ['commit'])
+})
+
 test('preserves and merges an unaccepted option when the configuration lock changes', async () => {
-  const { panel, control, writes, persisted, leave, setLocked } = mountTasks()
+  const { panel, control, writes, persisted, leave, setLocked } = mountPanel()
   assert.equal(control('InputNumber').value, 2)
   let releaseDraft
   panel.draftBarrier = new Promise(resolve => { releaseDraft = resolve })
@@ -129,7 +239,7 @@ for (const [type, key, prop, value] of [
   ['Select', 'target', 'value', 'b'],
 ]) {
   test('leaves a failed ' + type + ' edit in the host draft for the host Save action', async () => {
-    const { panel, control, writes, persisted, leave } = mountTasks()
+    const { panel, control, writes, persisted, leave } = mountPanel()
     panel.rejectWrite = true
     await control(type).onChange(value)
     assert.equal(control(type)[prop], value)
