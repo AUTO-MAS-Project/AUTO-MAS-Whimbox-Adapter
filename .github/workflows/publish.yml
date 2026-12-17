@@ -86,7 +86,7 @@ jobs:
   publish:
     name: 发布到 PyPI
     needs: [build, mas-plugin-compliance-release]
-    if: github.repository == 'AUTO-MAS-Project/AUTO-MAS-Whimbox-Adapter' && github.event_name == 'push' && github.ref_type == 'tag'
+    if: github.repository_owner_id == '231444168' && github.repository_id == '1461562171' && github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     environment:
       name: pypi

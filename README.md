@@ -75,7 +75,7 @@ AUTO-MAS 5.10.0-beta.1 使用适配器 0.1.2。当前候选包须与上文指定
 | --- | --- |
 | PyPI project name | `auto-mas-whimbox-adapter` |
 | Owner | `AUTO-MAS-Project` |
-| Repository name | `AUTO-MAS-Whimbox-Adapter` |
+| Repository name | `auto-mas-plugin-script-whimbox` |
 | Workflow name | `publish.yml` |
 | Environment name | `pypi` |
 
