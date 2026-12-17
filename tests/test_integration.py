@@ -28,7 +28,7 @@ async def test_legacy_accounts_survive_save_and_reload(tmp_path, legacy_children
         "order": [{"uid": sid, "type": "WhimboxConfig"}],
         "data": {
             sid: {
-                "Info": {"Name": "原托管"},
+                "Info": {"Name": "原托管", "RootPath": str(tmp_path / "removed")},
                 "UserData": {
                     "order": [
                         {"uid": uid, "type": "WhimboxUserConfig"}
@@ -64,6 +64,7 @@ async def test_legacy_accounts_survive_save_and_reload(tmp_path, legacy_children
     await scripts.activate()
     expected = "child_session" if legacy_children else "main"
     assert scripts[sid].execution_session.target == expected
+    assert scripts[sid].Info.RootPath is None
     scripts[sid].Info.Name = "已保存托管"
     await scripts[sid].commit()
     await config_manager.flush()
@@ -220,6 +221,40 @@ async def test_public_crud_restore_and_plugin_capabilities(
         )
         assert invalid.json()["code"] == 400
         assert scripts[sid].Info.RootPath == root
+
+        # 目录改回原值后宿主只提交其余字段，旧安装缺少程序也不应挡住改名。
+        (root / upstream.APP_EXE_NAME).unlink()
+        renamed = await client.post(
+            "/api/scripts/update",
+            json={"scriptId": sid, "data": {"Info": {"Name": "改名"}}},
+        )
+        assert renamed.json()["code"] == 200
+        assert scripts[sid].Info.RootPath == root
+        (root / upstream.APP_EXE_NAME).touch()
+
+        # 首次提交时目录存在但缺少程序，重试前连目录也消失。两次都必须整笔拒绝。
+        target = root / "new"
+        target.mkdir()
+        patch = {"Info": {"RootPath": str(target), "Name": "新托管"}}
+
+        async def reject_path():
+            result = await client.post(
+                "/api/scripts/update", json={"scriptId": sid, "data": patch}
+            )
+            assert result.json()["code"] != 200
+            assert (
+                upstream.APP_EXE_NAME in result.json()["fieldErrors"]["Info.RootPath"]
+            )
+            assert scripts[sid].Info.Name == "改名"
+            assert scripts[sid].Info.RootPath == root
+
+        await reject_path()
+        target.rmdir()
+        await reject_path()
+        await Config.update_script(sid, {"Info": {"RootPath": None}})
+        assert scripts[sid].Info.RootPath is None
+        await Config.update_script(sid, {"Info": {"RootPath": str(root)}})
+
         other_user = (
             await client.post("/api/scripts/user/add", json={"scriptId": str(other_id)})
         ).json()

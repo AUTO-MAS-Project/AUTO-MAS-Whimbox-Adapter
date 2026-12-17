@@ -19,7 +19,6 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
       const manualInput = ref(null)
       const disabled = computed(() => panel.locked.value || panel.busy.value)
       const read = (group, field) => panel.values.value[group]?.[field]
-      let pathToCheck
 
       function draftValue(group, field) {
         const key = `${group}.${field}`
@@ -45,7 +44,6 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
           return false
         }
         const pending = edits[key]
-        if (panel.editPhase && key === 'Info.RootPath') pathToCheck = value
         try {
           const result = await panel.saveConfig([{ group, field, value }], panel.editPhase ?? 'commit')
           if (result.ok) {
@@ -75,15 +73,17 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
             await nextTick()
             manualInput.value?.focus()
           } else if (picked.path) {
-            if (panel.editPhase || await validPath(picked.path)) await save('Info', 'RootPath', picked.path)
+            if (panel.editPhase) await save('Info', 'RootPath', picked.path)
+            else await saveLegacyPath(picked.path)
           }
         } catch (error) {
           errors['Info.RootPath'] = error.message || t('saveFailed')
         }
       }
 
-      async function validPath(path) {
-        if (!path?.trim()) {
+      // 旧宿主在写入前单独检查目录。启用整页保存后，后端只校验实际提交的字段。
+      async function saveLegacyPath(path) {
+        if (!path) {
           errors['Info.RootPath'] = t('pathPlaceholder')
           return false
         }
@@ -96,8 +96,7 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
             errors['Info.RootPath'] = result.data?.message || t('saveFailed')
             return false
           }
-          delete errors['Info.RootPath']
-          return true
+          return await save('Info', 'RootPath', path)
         } catch (error) {
           errors['Info.RootPath'] = error.message || t('saveFailed')
           return false
@@ -110,23 +109,11 @@ var __AUTO_MAS_PLUGIN_MODULE__ = (function () {
           if (await panel.checkpoint()) manualPath.value = null
           return
         }
-        const path = manualPath.value.trim()
-        if (await validPath(path) && await save('Info', 'RootPath', path)) manualPath.value = null
+        if (await saveLegacyPath(manualPath.value.trim())) manualPath.value = null
       }
 
       if (panel.editPhase) {
-        // 手输和选择目录都只改草稿。提交前再检查，避免旧目录失效时挡住无关编辑。
-        panel.registerBeforeLeave(async ({ signal }) => {
-          if (!read('Info', 'Name')?.trim()) return false
-          const path = read('Info', 'RootPath')
-          if (pathToCheck === undefined || path !== pathToCheck) return true
-          const trimmed = path.trim()
-          if (!(await validPath(trimmed)) || signal.aborted || read('Info', 'RootPath') !== path) return false
-          if (trimmed !== path && !(await save('Info', 'RootPath', trimmed))) return false
-          pathToCheck = undefined
-          return true
-        }, { checkpoint: true })
-        vue.watch(() => read('Info', 'RootPath'), () => { delete errors['Info.RootPath'] })
+        panel.registerBeforeLeave(() => !!read('Info', 'Name')?.trim(), { checkpoint: true })
       }
 
       const fieldLabel = (text, hint) => h(ui.FieldLabelWithHint, { text, hint, variant: 'form' })

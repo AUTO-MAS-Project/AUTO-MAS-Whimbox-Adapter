@@ -65,6 +65,7 @@ function mountPanel(page = 'tasks', checkpoint = false) {
     },
     pickPath: async () => ({ code: 'unavailable' }),
     async request(method, path, body) {
+      assert.equal(checkpoint, false)
       assert.equal(path, '/whimbox/validate-install-path')
       return { ok: true, data: { code: body.path === 'valid folder' ? 200 : 400 } }
     },
@@ -146,7 +147,7 @@ test('passes the checkpoint panel to host account and game controls', () => {
   assert.equal(mountPanel('script', true).control('binding').panel.editPhase, 'draft')
 })
 
-test('stages script settings and validates the directory before saving the page', async () => {
+test('leaves installation path validation to the host submission, including after a revert', async () => {
   const { panel, control, guard, phases } = mountPanel('script', true)
   const { Info, Run, Update } = panel.values.value
   await control('Input')['onUpdate:value'](' ')
@@ -166,12 +167,24 @@ test('stages script settings and validates the directory before saving the page'
   assert.equal(await guard(), true)
   await control('PathPickerField').onPick()
   await control('Input', 1)['onUpdate:value']('missing')
-  assert.equal(await guard(), false)
-  assert.equal(Info.RootPath, 'missing')
-  await control('Input', 1)['onUpdate:value'](' valid folder ')
   assert.equal(await guard(), true)
-  assert.equal(Info.RootPath, 'valid folder')
+  assert.equal(Info.RootPath, 'missing')
+  await control('Input', 1)['onUpdate:value']('old')
+  assert.equal(await guard(), true)
+  assert.equal(Info.RootPath, 'old')
   assert.ok(phases.every(phase => phase === 'draft'))
+})
+
+test('older hosts still check a manual path before committing it', async () => {
+  const { control, phases, persisted } = mountPanel('script')
+  await control('PathPickerField').onPick()
+  control('Input', 1)['onUpdate:value']('missing')
+  await control('Button').onClick()
+  assert.deepEqual(phases, [])
+  control('Input', 1)['onUpdate:value'](' valid folder ')
+  await control('Button').onClick()
+  assert.equal(persisted.Info.RootPath, 'valid folder')
+  assert.deepEqual(phases, ['commit'])
 })
 
 test('older hosts keep committing script settings on blur', async () => {
