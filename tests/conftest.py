@@ -6,15 +6,19 @@ from pathlib import Path
 
 import pytest
 
-source = Path(os.environ["AUTO_MAS_HOST_SOURCE"]).resolve()
-adapter = Path(
-    os.environ.get("AUTO_MAS_ADAPTER_SITE", Path(__file__).resolve().parents[1] / "src")
-)
-sys.path[:0] = [
-    str(source),
-    str(source / "plugins/auto_mas_core/src"),
-    str(adapter),
-]
+# 模板 CI 已将匹配的宿主及 SDK 加入 PYTHONPATH，并安装了待验收的 wheel。
+if os.environ.get("GITHUB_ACTIONS") != "true":
+    source = Path(os.environ["AUTO_MAS_HOST_SOURCE"]).resolve()
+    adapter = Path(
+        os.environ.get(
+            "AUTO_MAS_ADAPTER_SITE", Path(__file__).resolve().parents[1] / "src"
+        )
+    )
+    sys.path[:0] = [
+        str(source),
+        str(source / "plugins/auto_mas_core/src"),
+        str(adapter),
+    ]
 
 
 @pytest.fixture(autouse=True)

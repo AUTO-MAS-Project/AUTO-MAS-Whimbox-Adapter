@@ -65,11 +65,13 @@ uv build
 
 ## 发布
 
+CI、演练和发布按插件声明的 `auto-mas-core` 依赖匹配主仓 SDK 标签。手动运行 `publish.yml` 可在 Windows 和 Linux 上严格验收，不会上传 PyPI。
+
 发行记录见 [CHANGELOG.md](CHANGELOG.md)。发包前将本版说明移入对应版本的小节，使用 `## [版本] - YYYY-MM-DD` 作为标题。插件市场按 PyPI 发行版本收录更新日志。
 
 AUTO-MAS 5.10.0-beta.1 使用适配器 0.1.2。当前候选包须与上文指定的 SDK 配套。宿主负责提供 SDK，独立安装时需准备同版本 SDK wheel。
 
-分支推送和 PR 会构建并校验 wheel 与源码包。上传通过 PyPI [Trusted Publishing](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/) 完成。
+默认分支推送和 PR 会构建并校验 wheel 与源码包。上传通过 PyPI [Trusted Publishing](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/) 完成。
 
 | 字段 | 值 |
 | --- | --- |
